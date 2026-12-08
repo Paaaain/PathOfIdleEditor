@@ -123,6 +123,53 @@
       <Setter Property="Height" Value="86" />
       <Setter Property="Padding" Value="2" />
     </Style>
+    <DataTemplate x:Key="IconNameContent">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="34" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+        <Border Width="32" Height="32" Background="#080F1A" CornerRadius="4" VerticalAlignment="Center">
+          <Grid>
+            <TextBlock Text="{Binding IconFallback}" Foreground="#94A3B8" FontSize="20"
+                       HorizontalAlignment="Center" VerticalAlignment="Center">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Visibility" Value="Collapsed" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding Icon}" Value="{x:Null}">
+                      <Setter Property="Visibility" Value="Visible" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+            <Image Source="{Binding Icon}" Stretch="Uniform" Margin="2" />
+          </Grid>
+        </Border>
+        <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" Margin="8,0,2,0"
+                   TextTrimming="CharacterEllipsis" />
+        <TextBlock Grid.Column="2" Text="{Binding NameSuffix}" VerticalAlignment="Center" Margin="6,0,2,0"
+                   Foreground="#FCD67A" />
+      </Grid>
+    </DataTemplate>
+    <Style x:Key="IconNameListItem" TargetType="ListBoxItem" BasedOn="{StaticResource CatalogItem}">
+      <Setter Property="Margin" Value="0,2" />
+      <Setter Property="Height" Value="46" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    </Style>
+    <Style x:Key="IconNameList" TargetType="ListBox" BasedOn="{StaticResource CatalogList}">
+      <Setter Property="ItemContainerStyle" Value="{StaticResource IconNameListItem}" />
+      <Setter Property="ItemTemplate" Value="{StaticResource IconNameContent}" />
+      <Setter Property="ScrollViewer.CanContentScroll" Value="True" />
+      <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" />
+      <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
+      <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="AffixReadOnlyCell" TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+      <Setter Property="IsHitTestVisible" Value="False" />
+      <Setter Property="Focusable" Value="False" />
+    </Style>
+    <Style x:Key="AffixChoiceCell" TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+      <Setter Property="Padding" Value="0" />
+    </Style>
     <DataTemplate x:Key="BagIconContent">
       <Grid Width="62">
         <ContentControl Content="{Binding}" ContentTemplate="{StaticResource TalentIconContent}" />
@@ -156,10 +203,10 @@
     </Border>
 
     <TabControl x:Name="WorkspaceTabs" Style="{StaticResource NavigationTabs}" Background="Transparent" BorderThickness="0">
-      <TabItem Header="装备生成器" Tag="先选择品质，再点击装备图标；词条与等级仍按游戏实时规则校验。">
+      <TabItem Header="装备生成器" Tag="先选择品质，再从左侧列表选择装备；词条与等级仍按游戏实时规则校验。">
         <Grid Margin="0,12,0,0">
           <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-          <Grid.ColumnDefinitions><ColumnDefinition Width="310" MinWidth="290" /><ColumnDefinition Width="10" /><ColumnDefinition Width="*" MinWidth="390" /></Grid.ColumnDefinitions>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="310" MinWidth="310" MaxWidth="310" /><ColumnDefinition Width="10" /><ColumnDefinition Width="*" MinWidth="390" /></Grid.ColumnDefinitions>
             <Border x:Name="EquipmentSelectionPane" Style="{StaticResource Card}" Padding="10" Margin="0">
               <Border.Resources>
                 <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
@@ -187,9 +234,14 @@
                   <Label Grid.Row="1" Content="套装类型" />
                   <ComboBox Grid.Row="1" Grid.Column="1" x:Name="EquipmentSetCombo" DisplayMemberPath="Name" SelectionChanged="EquipmentSelectionChanged" />
                 </Grid>
+                <Grid Grid.Row="2" Grid.ColumnSpan="2" x:Name="EquipmentTypeFilter">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="80" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                  <Label Content="类型" />
+                  <ComboBox Grid.Column="1" x:Name="EquipmentTypeCombo" DisplayMemberPath="Name" SelectionChanged="EquipmentSelectionChanged" />
+                </Grid>
                 <Label Grid.Row="3" Content="搜索" />
                 <TextBox Grid.Row="3" Grid.Column="1" x:Name="EquipmentSearchText" ToolTip="搜索装备名称或 ID" TextChanged="EquipmentSearchText_TextChanged" />
-                <ListBox Grid.Row="4" Grid.ColumnSpan="2" x:Name="EquipmentTemplateCombo" Style="{StaticResource CatalogList}"
+                <ListBox Grid.Row="4" Grid.ColumnSpan="2" x:Name="EquipmentTemplateCombo" Style="{StaticResource IconNameList}"
                          Margin="4,6" SelectionChanged="EquipmentSelectionChanged" />
                 <Grid Grid.Row="5" Grid.ColumnSpan="2">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
@@ -205,11 +257,10 @@
               </Grid>
             </Border>
 
-            <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Center" VerticalAlignment="Stretch" Background="#26364D" ResizeBehavior="PreviousAndNext" />
+            <Border Grid.Column="1" Width="1" HorizontalAlignment="Center" Background="#26364D" />
             <Border Grid.Column="2" x:Name="EquipmentAffixPane" Style="{StaticResource Card}" Padding="12" Margin="0">
               <Grid>
                 <Grid.RowDefinitions>
-                  <RowDefinition Height="Auto" />
                   <RowDefinition Height="Auto" />
                   <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
@@ -220,21 +271,36 @@
                                Foreground="#94A3B8" TextWrapping="Wrap" />
                   </ScrollViewer>
                 </StackPanel>
-                <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="0,0,0,8">
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="120" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                  <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-                  <ComboBox x:Name="AffixQualityCombo" DisplayMemberPath="Display" SelectionChanged="AffixQualityCombo_SelectionChanged" ToolTip="词条品级" />
-                  <ComboBox Grid.Column="1" x:Name="AllowedAffixCombo" DisplayMemberPath="Display" ToolTip="当前装备可用的词条" />
-                  <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button Content="添加词条" Click="AddAffixButton_Click" Style="{StaticResource SecondaryButton}" />
-                    <Button Content="删除选中" Click="RemoveAffixButton_Click" Style="{StaticResource DangerButton}" />
-                  </StackPanel>
-                </Grid>
-                <DataGrid Grid.Row="2" Grid.ColumnSpan="2" x:Name="AffixesGrid" AutoGenerateColumns="False" CanUserAddRows="False" SelectionMode="Single"
+                <DataGrid Grid.Row="1" Grid.ColumnSpan="2" x:Name="AffixesGrid" AutoGenerateColumns="False" CanUserAddRows="False" SelectionMode="Single"
+                          CanUserSortColumns="False" CanUserReorderColumns="False" CanUserResizeColumns="False"
                           EnableRowVirtualization="True" EnableColumnVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling"
                           VirtualizingPanel.IsVirtualizingWhenGrouping="True" RowHeight="38" ColumnHeaderHeight="40" FontSize="14">
+                  <DataGrid.ColumnHeaderStyle>
+                    <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
+                      <Setter Property="IsHitTestVisible" Value="False" />
+                      <Setter Property="Focusable" Value="False" />
+                    </Style>
+                  </DataGrid.ColumnHeaderStyle>
                   <DataGrid.GroupStyle>
-                    <GroupStyle>
+                    <GroupStyle HidesIfEmpty="False">
+                      <GroupStyle.ContainerStyle>
+                        <Style TargetType="GroupItem">
+                          <Setter Property="Template">
+                            <Setter.Value>
+                              <ControlTemplate TargetType="GroupItem">
+                                <StackPanel>
+                                  <ContentPresenter />
+                                  <ItemsPresenter />
+                                  <Button Content="＋" FontSize="18" Padding="8,2" Margin="4,2,4,6"
+                                          HorizontalContentAlignment="Center" ToolTip="添加此分类第一个未使用的合法词条"
+                                          Loaded="AffixAddButton_Loaded" Unloaded="AffixAddButton_Unloaded"
+                                          Click="AddAffixButton_Click" Style="{StaticResource SecondaryButton}" />
+                                </StackPanel>
+                              </ControlTemplate>
+                            </Setter.Value>
+                          </Setter>
+                        </Style>
+                      </GroupStyle.ContainerStyle>
                       <GroupStyle.HeaderTemplate>
                         <DataTemplate>
                           <Border BorderBrush="#475569" BorderThickness="0,1,0,1" Padding="10,6" Margin="0,6,0,2">
@@ -283,18 +349,41 @@
                     </GroupStyle>
                   </DataGrid.GroupStyle>
                   <DataGrid.Columns>
-                    <DataGridTextColumn Header="词条描述" Binding="{Binding Name}" IsReadOnly="True" Width="*" MinWidth="150">
-                      <DataGridTextColumn.CellStyle>
-                        <Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
-                          <Setter Property="ToolTip" Value="{Binding Name}" />
-                        </Style>
-                      </DataGridTextColumn.CellStyle>
-                    </DataGridTextColumn>
-                    <DataGridTextColumn Header="类别" Binding="{Binding QualityName}" IsReadOnly="True" Width="65" MinWidth="65" />
-                    <DataGridTextColumn Header="等级" Binding="{Binding Level, UpdateSourceTrigger=PropertyChanged}" Width="60" MinWidth="60" />
-                    <DataGridTextColumn Header="数值" Binding="{Binding Value, UpdateSourceTrigger=PropertyChanged, TargetNullValue=''}" Width="100" MinWidth="100" />
-                    <DataGridTextColumn Header="参考范围" Binding="{Binding ValueRange}" IsReadOnly="True" Width="125" MinWidth="125" />
-                    <DataGridTextColumn Header="ID" Binding="{Binding Id}" IsReadOnly="True" Width="60" MinWidth="60" />
+                    <DataGridTemplateColumn Header="词条（点击替换）" Width="*" MinWidth="190">
+                      <DataGridTemplateColumn.CellStyle><StaticResource ResourceKey="AffixChoiceCell" /></DataGridTemplateColumn.CellStyle>
+                      <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                          <ComboBox DisplayMemberPath="DisplayName" Margin="0" Padding="2" ToolTip="{Binding DisplayName}"
+                                    Loaded="AffixReplacement_DropDownOpened"
+                                    DropDownOpened="AffixReplacement_DropDownOpened" SelectionChanged="AffixReplacement_SelectionChanged" />
+                        </DataTemplate>
+                      </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn Header="类别" Binding="{Binding QualityName}" IsReadOnly="True" CellStyle="{StaticResource AffixReadOnlyCell}" Width="65" MinWidth="65" />
+                    <DataGridTextColumn Header="等级" Binding="{Binding Level}" IsReadOnly="True" CellStyle="{StaticResource AffixReadOnlyCell}" Width="60" MinWidth="60" />
+                    <DataGridTemplateColumn Header="数值" CellStyle="{StaticResource AffixChoiceCell}" Width="100" MinWidth="100">
+                      <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                          <ComboBox DisplayMemberPath="Display" Margin="0" Padding="2" IsEditable="False" IsTextSearchEnabled="False"
+                                    ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True"
+                                    VirtualizingPanel.VirtualizationMode="Recycling"
+                                    DataContextChanged="AffixValue_DataContextChanged"
+                                    SelectionChanged="AffixValue_SelectionChanged">
+                            <ComboBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ComboBox.ItemsPanel>
+                          </ComboBox>
+                        </DataTemplate>
+                      </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn Header="数值范围" Binding="{Binding ValueRange}" IsReadOnly="True" CellStyle="{StaticResource AffixReadOnlyCell}" Width="125" MinWidth="125" />
+                    <DataGridTextColumn Header="ID" Binding="{Binding Id}" IsReadOnly="True" CellStyle="{StaticResource AffixReadOnlyCell}" Width="60" MinWidth="60" />
+                    <DataGridTemplateColumn Width="40" MinWidth="40">
+                      <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                          <Button Content="×" Padding="3,0" Margin="0" ToolTip="删除此词条"
+                                  Click="RemoveAffixButton_Click" Style="{StaticResource DangerButton}" />
+                        </DataTemplate>
+                      </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
                   </DataGrid.Columns>
                 </DataGrid>
               </Grid>
@@ -335,7 +424,6 @@
             <TabItem Header="工具 / 宝箱" Tag="10" IsSelected="True" />
             <TabItem Header="符文" Tag="3" />
             <TabItem Header="奇物" Tag="5" />
-            <TabItem Header="其他资源" Tag="1" />
           </TabControl>
           <Grid Grid.Row="2">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="12" /><ColumnDefinition Width="290" /></Grid.ColumnDefinitions>
@@ -371,9 +459,7 @@
               <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
               <TextBlock Text="增加物品" FontSize="18" FontWeight="SemiBold" Margin="4,0,4,6" />
               <TextBox Grid.Row="1" x:Name="InventoryTemplateSearchText" TextChanged="InventoryTemplateSearchText_TextChanged" ToolTip="搜索候选物品名称或 ID" />
-              <ListBox Grid.Row="2" x:Name="InventoryTemplateCombo" Style="{StaticResource CatalogList}" Margin="4,6" ItemContainerStyle="{StaticResource InventoryCatalogItem}">
-                <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="3" HorizontalAlignment="Left" VerticalAlignment="Top" /></ItemsPanelTemplate></ListBox.ItemsPanel>
-              </ListBox>
+              <ListBox Grid.Row="2" x:Name="InventoryTemplateCombo" Style="{StaticResource IconNameList}" Margin="4,6" />
               <Grid Grid.Row="3">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                 <Label Content="数量" />

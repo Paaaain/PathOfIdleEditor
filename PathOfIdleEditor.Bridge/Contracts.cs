@@ -107,6 +107,7 @@ internal sealed class InventoryTemplate
     public int Id { get; set; }
     public string Name { get; set; } = "";
     public int Quality { get; set; }
+    public string QualityName { get; set; } = "";
     public int Level { get; set; }
     public string LevelDescription { get; set; } = "";
 }

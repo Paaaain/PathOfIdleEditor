@@ -27,7 +27,6 @@ public partial class MainWindow
                 throw new InvalidOperationException("资源数量不能小于 0。");
             var response = await BridgeClient.SendAsync(new EditorRequest { Action = "updateCurrency", Currency = currency });
             EnsureSuccess(response);
-            BindInventory(response.Inventory ?? throw new InvalidDataException("桥接没有返回更新后的资源和背包。"));
             return response.Message;
         });
     }

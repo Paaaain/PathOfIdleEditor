@@ -220,7 +220,6 @@
                   </StackPanel>
                 </Border>
                 <StackPanel>
-                  <TextBlock Text="工作空间" Foreground="#7E91AC" FontSize="11" Margin="26,0,0,12" />
                   <StackPanel IsItemsHost="True" KeyboardNavigation.TabIndex="1" />
                 </StackPanel>
               </DockPanel>

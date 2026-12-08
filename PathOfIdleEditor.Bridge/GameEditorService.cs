@@ -459,8 +459,13 @@ internal static class GameEditorService
         var tools = TTool.create();
         var runes = TRune.create();
         var curios = TCurio.create();
+        var itemQualities = TItemQuality.create();
+        var runeQualities = TRuneQuality.create();
         foreach (var item in snapshot.AvailableItems)
         {
+            item.QualityName = item.Type == (int)EItemType.rune
+                ? runeQualities.ContainsKey(item.Quality) ? runeQualities[item.Quality].name : $"品级 {item.Quality}"
+                : itemQualities.ContainsKey(item.Quality) ? itemQualities[item.Quality].name : $"品级 {item.Quality}";
             switch ((EItemType)item.Type)
             {
                 case EItemType.res when resources.ContainsKey(item.Id):
@@ -813,18 +818,13 @@ internal static class GameEditorService
                 Name = generated.Name
             });
         }
-        // 自动生成行复用对应候选的逐级数值范围，桌面端修改等级时即可立即联动显示。
+        EnsureUniqueGeneratedAffixes(rules, poolByKey, equipmentSpecialAffixes);
+        // 范围仅用于数值选择；默认保留空值，在最终生成时使用游戏原生随机。
         foreach (var generated in rules.GeneratedAffixes)
             foreach (var option in rules.AllowedAffixes)
                 if (option.Id == generated.Id && option.Quality == generated.Quality)
                 {
                     generated.ValueRanges = new List<AffixValueRange>(option.ValueRanges);
-                    foreach (var range in generated.ValueRanges)
-                        if (range.Level == generated.Level)
-                        {
-                            generated.Value = range.Maximum;
-                            break;
-                        }
                     break;
                 }
         rules.AllowedAffixes.Sort((a, b) => a.Id.CompareTo(b.Id));
@@ -889,15 +889,12 @@ internal static class GameEditorService
             var rate = poolByKey.TryGetValue(requestedKey, out var poolInfo)
                 ? poolInfo.Rate
                 : equipmentSpecialAffixes.TryGetValue(requestedKey, out var specialRate) ? specialRate : 1f;
-            var valueType = requested.Quality == (int)EItemQualityType.myth && affixTable[requested.Id].specialType == 1
-                ? EAffixValueType.specialRandom
-                : EAffixValueType.random;
-            var saveAffix = SaveAffixData.Create(requested.Id, requested.Quality, requested.Level,
-                rate, valueType);
+            var saveAffix = requested.Quality == (int)EItemQualityType.myth && affixTable[requested.Id].specialType == 1
+                ? SaveAffixData.Create(requested.Id, requested.Quality, requested.Level, rate, EAffixValueType.specialRandom)
+                : SaveAffixData.Create(requested.Id, requested.Quality, requested.Level, rate);
             if (saveAffix == null)
                 throw new InvalidOperationException($"游戏拒绝创建词条 {requested.Id}。");
-            // 游戏原生创建路径没有针对外部 value 的范围校验。表中推导出的范围仅供界面参考，
-            // 用户填写任意整数时都直接覆盖随机结果；留空则保留游戏生成的值。
+            // 仅明确选择的整数覆盖原生结果；“随机”提交 null，不自行在端点之间抽样。
             if (requested.Value.HasValue)
                 saveAffix.value = requested.Value.Value;
             saveItem.affixList.Add(saveAffix);
@@ -1172,6 +1169,18 @@ internal static class GameEditorService
         for (var index = 0; masteryPositionList != null && index < masteryPositionList.Count; index++)
             masteryPositions.Add(masteryPositionList[index]);
 
+        var basicSkillIds = new HashSet<int>();
+        foreach (var pair in save.talentDic)
+        {
+            var saved = pair.Value;
+            if (saved == null || saved.isAlien || saved.isInspired ||
+                skillPositions.Contains(saved.posId) || !talentTable.ContainsKey(saved.id))
+                continue;
+            var skillId = talentTable[saved.id].skillId;
+            if (skillId > 0)
+                basicSkillIds.Add(skillId);
+        }
+
         foreach (var pair in save.talentDic)
         {
             var saved = pair.Value;
@@ -1259,7 +1268,8 @@ internal static class GameEditorService
                 foreach (var candidatePair in talentTable)
                 {
                     var candidate = candidatePair.Value;
-                    if (candidate == null || candidate.jobId != save.jobId || candidate.skillId <= 0 || candidate.type != 1)
+                    if (candidate == null || candidate.jobId != save.jobId || candidate.skillId <= 0 ||
+                        candidate.type != 1 || basicSkillIds.Contains(candidate.skillId))
                         continue;
                     slot.SkillOptions.Add(new SkillOption
                     {
@@ -1478,6 +1488,90 @@ internal static class GameEditorService
                 result[(affixId, equipmentQuality)] = affixArr.GetValue(index, 1).Unbox<int>() / 100f;
         }
         return result;
+    }
+
+    private static void EnsureUniqueGeneratedAffixes(
+        EquipmentRules rules,
+        Dictionary<(int Id, int Quality), SAffixInfo> poolByKey,
+        Dictionary<(int Id, int Quality), float> equipmentSpecialAffixes)
+    {
+        bool IsFixed(AffixEdit affix) =>
+            equipmentSpecialAffixes.ContainsKey((affix.Id, affix.Quality)) ||
+            !poolByKey.ContainsKey((affix.Id, affix.Quality));
+
+        var fixedIds = new HashSet<int>();
+        foreach (var affix in rules.GeneratedAffixes)
+            if (IsFixed(affix) && !fixedIds.Add(affix.Id))
+                throw new InvalidOperationException($"固定词条 {affix.Id} 重复，无法生成无重复词条的装备预览。");
+
+        var ownerById = new Dictionary<int, int>();
+        var selectedBySlot = new Dictionary<int, AffixOption>();
+        bool TryCandidate(AffixOption option, int slot, HashSet<int> visited)
+        {
+            if (!visited.Add(option.Id))
+                return false;
+            // 档位共享 ID 时，允许已占位的随机词条让出 ID，避免窄候选池被提前耗尽。
+            if (ownerById.TryGetValue(option.Id, out var owner) && !TryAssign(owner, visited))
+                return false;
+            ownerById[option.Id] = slot;
+            selectedBySlot[slot] = option;
+            return true;
+        }
+
+        bool TryAssign(int slot, HashSet<int> visited)
+        {
+            var affix = rules.GeneratedAffixes[slot];
+            var candidates = rules.AllowedAffixes.FindAll(option =>
+                option.Quality == affix.Quality && !fixedIds.Contains(option.Id) &&
+                poolByKey.ContainsKey((option.Id, option.Quality)));
+            var original = candidates.Find(option => option.Id == affix.Id);
+            if (original != null && TryCandidate(original, slot, visited))
+                return true;
+            var random = new WeightRandom<int>();
+            var remaining = new Dictionary<int, AffixOption>();
+            foreach (var option in candidates)
+            {
+                var weight = poolByKey[(option.Id, option.Quality)].weight;
+                if (!visited.Contains(option.Id) && weight > 0)
+                {
+                    remaining.Add(option.Id, option);
+                    random.AddEntry(option.Id, weight);
+                }
+            }
+            while (remaining.Count > 0)
+            {
+                var selectedId = random.GetRandom();
+                if (!remaining.TryGetValue(selectedId, out var selected))
+                    throw new InvalidOperationException("游戏原生随机返回了不在当前词条池中的 ID。");
+                remaining.Remove(selectedId);
+                random.removeEntry(selectedId);
+                if (TryCandidate(selected, slot, visited))
+                    return true;
+            }
+            return false;
+        }
+
+        for (var slot = 0; slot < rules.GeneratedAffixes.Count; slot++)
+        {
+            var affix = rules.GeneratedAffixes[slot];
+            if (!IsFixed(affix) && !TryAssign(slot, new HashSet<int>()))
+                throw new InvalidOperationException($"“{affix.QualityName}”没有足够的不重复词条，无法替换重复词条 {affix.Id}，请重新选择装备。");
+        }
+        foreach (var pair in selectedBySlot)
+        {
+            var affix = rules.GeneratedAffixes[pair.Key];
+            if (affix.Id == pair.Value.Id)
+                continue;
+            rules.GeneratedAffixes[pair.Key] = new AffixEdit
+            {
+                Id = pair.Value.Id,
+                Quality = pair.Value.Quality,
+                QualityName = pair.Value.QualityName,
+                Name = pair.Value.Name,
+                Level = affix.Level,
+                Value = null
+            };
+        }
     }
 
     private static List<AffixValueRange> BuildAffixValueRanges(

@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
+using System.Windows.Input;
 
 namespace PathOfIdleEditor.App;
 
@@ -13,6 +14,8 @@ public partial class MainWindow : Window
 {
     private readonly ObservableCollection<AffixEdit> _affixes = new();
     private readonly ICollectionView _affixView;
+    private readonly PropertyGroupDescription _affixGrouping = new(nameof(AffixEdit.QualityName));
+    private readonly HashSet<Button> _affixAddButtons = new();
     private EditorSnapshot? _snapshot;
     private EquipmentRules? _equipmentRules;
     private ICollectionView? _equipmentView;
@@ -21,45 +24,79 @@ public partial class MainWindow : Window
     private readonly Dictionary<HeroEdit, Dictionary<int, List<SkillOption>>> _talentSkillOptionCatalogs = new();
     private bool _loadingControls;
     private int _rulesRequestVersion;
+    private bool _updatingAffixChoices;
+    private bool _updatingAffixValues;
+    private bool _isBusy;
 
     public MainWindow()
     {
         InitializeComponent();
         _affixView = CollectionViewSource.GetDefaultView(_affixes);
-        _affixView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(AffixEdit.QualityName)));
+        _affixView.GroupDescriptions.Add(_affixGrouping);
         AffixesGrid.ItemsSource = _affixView;
+        _affixes.CollectionChanged += (_, _) => RefreshAffixActions();
+        PreviewKeyDown += (_, e) =>
+        {
+            if (_isBusy)
+                e.Handled = true;
+        };
     }
 
     private async void RefreshButton_Click(object sender, RoutedEventArgs e)
     {
         await RunAsync(async () =>
         {
-            // 快照包含游戏当前版本的装备表、等级表、品级规则和角色技能树规则。
+            await RefreshSnapshotAsync();
+            return $"已读取当前游戏：{_snapshot!.EquipmentTemplates.Count} 个装备模板，{_snapshot.Inventory.BagItems.Count} 组背包物品，{_snapshot.Heroes.Count} 名角色。";
+        }, refreshAfterSuccess: false);
+    }
+
+    private async Task RefreshSnapshotAsync(EditorSnapshot? snapshot = null)
+    {
+        ++_rulesRequestVersion;
+        var selectedHeroId = (HeroCombo.SelectedItem as HeroEdit)?.UniqueId;
+        var selectedTemplateId = (EquipmentTemplateCombo.SelectedItem as EquipmentTemplate)?.Id;
+        var selectedQuality = (QualityCombo.SelectedItem as RuleOption)?.Value;
+        var selectedLevel = EquipmentLevelCombo.SelectedItem as int?;
+        if (snapshot == null)
+        {
             var response = await BridgeClient.SendAsync(new EditorRequest { Action = "snapshot" });
             EnsureSuccess(response);
-            _snapshot = response.Snapshot ?? throw new InvalidDataException("桥接没有返回游戏数据。");
-            _talentSkillOptionCatalogs.Clear();
+            snapshot = response.Snapshot ?? throw new InvalidDataException("桥接没有返回游戏数据。");
+        }
 
-            _loadingControls = true;
+        _loadingControls = true;
+        try
+        {
+            _snapshot = snapshot;
+            _talentSkillOptionCatalogs.Clear();
             foreach (var template in _snapshot.EquipmentTemplates)
                 template.Presentation = ResolveIcon(_snapshot.Icons, template.IconKey);
             _equipmentView = CollectionViewSource.GetDefaultView(_snapshot.EquipmentTemplates);
-            EquipmentTemplateCombo.ItemsSource = _equipmentView;
             QualityCombo.ItemsSource = _snapshot.EquipmentQualities;
-            QualityCombo.SelectedIndex = _snapshot.EquipmentQualities.Count > 0 ? 0 : -1;
+            QualityCombo.SelectedItem = _snapshot.EquipmentQualities.FirstOrDefault(item => item.Value == selectedQuality)
+                ?? _snapshot.EquipmentQualities.FirstOrDefault();
             EquipmentLevelCombo.ItemsSource = _snapshot.EquipmentLevels;
+            EquipmentLevelCombo.SelectedItem = selectedLevel.HasValue && _snapshot.EquipmentLevels.Contains(selectedLevel.Value)
+                ? selectedLevel.Value : _snapshot.EquipmentLevels.FirstOrDefault();
+            EquipmentTemplateCombo.ItemsSource = _equipmentView;
             BlessingLevelCombo.ItemsSource = _snapshot.BlessingLevels;
             HeroQualityCombo.ItemsSource = _snapshot.HeroQualities;
             HeroCombo.ItemsSource = _snapshot.Heroes;
             BindInventory(_snapshot.Inventory);
             BindLord(_snapshot.Lord);
-            EquipmentLevelCombo.SelectedIndex = _snapshot.EquipmentLevels.Count > 0 ? 0 : -1;
-            HeroCombo.SelectedIndex = _snapshot.Heroes.Count > 0 ? 0 : -1;
+            HeroCombo.SelectedItem = _snapshot.Heroes.FirstOrDefault(item => item.UniqueId == selectedHeroId)
+                ?? _snapshot.Heroes.FirstOrDefault();
             RefreshEquipmentTemplates();
+            var selectedTemplate = _snapshot.EquipmentTemplates.FirstOrDefault(item => item.Id == selectedTemplateId);
+            if (selectedTemplate != null && _equipmentView.Contains(selectedTemplate))
+                EquipmentTemplateCombo.SelectedItem = selectedTemplate;
+        }
+        finally
+        {
             _loadingControls = false;
-            await LoadEquipmentRulesAsync();
-            return $"已读取当前游戏：{_snapshot.EquipmentTemplates.Count} 个装备模板，{_snapshot.Inventory.BagItems.Count} 组背包物品，{_snapshot.Heroes.Count} 名角色。";
-        });
+        }
+        await LoadEquipmentRulesAsync(throwOnError: true);
     }
 
     private void BindInventory(InventorySnapshot inventory)
@@ -201,7 +238,6 @@ public partial class MainWindow : Window
                 Lord = new LordEdit { Level = lord.Level, Jobs = lord.Jobs }
             });
             EnsureSuccess(response);
-            BindLord(response.Lord ?? throw new InvalidDataException("桥接没有返回更新后的崇拜者数据。"));
             return response.Message;
         });
     }
@@ -235,6 +271,7 @@ public partial class MainWindow : Window
             !(template.Type == 1 && template.Id is 1 or 2 or 3) &&
             (string.IsNullOrWhiteSpace(templateKeyword) ||
              template.Name.Contains(templateKeyword, StringComparison.CurrentCultureIgnoreCase) ||
+             template.NameSuffix.Contains(templateKeyword, StringComparison.CurrentCultureIgnoreCase) ||
              template.Id.ToString(CultureInfo.InvariantCulture).Contains(templateKeyword, StringComparison.OrdinalIgnoreCase) ||
              template.LevelDescription.Contains(templateKeyword, StringComparison.CurrentCultureIgnoreCase));
         _inventoryView.Filter = item => item is InventoryItemEdit inventoryItem && inventoryItem.Type == type &&
@@ -284,7 +321,6 @@ public partial class MainWindow : Window
                 }
             });
             EnsureSuccess(response);
-            BindInventory(response.Inventory ?? throw new InvalidDataException("桥接没有返回最新背包数据。"));
             return response.Message;
         });
     }
@@ -305,7 +341,6 @@ public partial class MainWindow : Window
                 InventoryItem = item
             });
             EnsureSuccess(response);
-            BindInventory(response.Inventory ?? throw new InvalidDataException("桥接没有返回最新背包数据。"));
             return response.Message;
         });
     }
@@ -322,7 +357,7 @@ public partial class MainWindow : Window
     {
         if (_loadingControls)
             return;
-        if (sender == QualityCombo || sender == EquipmentJobCombo || sender == EquipmentSetCombo)
+        if (sender == QualityCombo || sender == EquipmentTypeCombo || sender == EquipmentJobCombo || sender == EquipmentSetCombo)
             RefreshEquipmentTemplates();
         await LoadEquipmentRulesAsync();
     }
@@ -342,6 +377,14 @@ public partial class MainWindow : Window
                 ?? new List<EquipmentTemplate>();
             var hasSets = qualityTemplates.Any(item => item.SetId > 0);
             EquipmentSetFilters.Visibility = hasSets ? Visibility.Visible : Visibility.Collapsed;
+            EquipmentTypeFilter.Visibility = hasSets ? Visibility.Collapsed : Visibility.Visible;
+            var selectedType = (EquipmentTypeCombo.SelectedItem as RuleOption)?.Value ?? -1;
+            var types = qualityTemplates.GroupBy(item => item.Part).OrderBy(group => group.Key)
+                .Select(group => new RuleOption { Value = group.Key, Name = group.First().PartName })
+                .Prepend(new RuleOption { Value = -1, Name = "全部类型" }).ToList();
+            EquipmentTypeCombo.ItemsSource = types;
+            EquipmentTypeCombo.SelectedItem = types.FirstOrDefault(item => item.Value == selectedType) ?? types[0];
+            selectedType = ((RuleOption)EquipmentTypeCombo.SelectedItem).Value;
             var selectedJob = (EquipmentJobCombo.SelectedItem as RuleOption)?.Value ?? -1;
             var selectedSet = (EquipmentSetCombo.SelectedItem as RuleOption)?.Value ?? -1;
             var jobs = qualityTemplates.Where(item => item.SetId > 0)
@@ -360,6 +403,7 @@ public partial class MainWindow : Window
             selectedSet = ((RuleOption)EquipmentSetCombo.SelectedItem).Value;
             _equipmentView.Filter = item => item is EquipmentTemplate equipment &&
                 quality.HasValue && equipment.AllowedQualities.Contains(quality.Value) &&
+                (hasSets || selectedType == -1 || equipment.Part == selectedType) &&
                 (!hasSets || ((selectedJob == -1 || equipment.JobId == selectedJob) &&
                               (selectedSet == -1 || equipment.SetId == selectedSet))) &&
                 (string.IsNullOrWhiteSpace(keyword) ||
@@ -385,9 +429,9 @@ public partial class MainWindow : Window
     private void ClearEquipmentRules(string message)
     {
         _equipmentRules = null;
+        _affixGrouping.GroupNames.Clear();
         _affixes.Clear();
-        AffixQualityCombo.ItemsSource = null;
-        AllowedAffixCombo.ItemsSource = null;
+        RefreshAffixActions();
         EquipmentForgeLevelCombo.ItemsSource = null;
         EquipmentSocketCombo.ItemsSource = null;
         EquipmentForgeLevelCombo.IsEnabled = false;
@@ -397,16 +441,16 @@ public partial class MainWindow : Window
         AffixRuleText.Text = message;
     }
 
-    private async Task LoadEquipmentRulesAsync()
+    private async Task LoadEquipmentRulesAsync(bool throwOnError = false)
     {
         var requestVersion = ++_rulesRequestVersion;
         _equipmentRules = null;
+        _affixGrouping.GroupNames.Clear();
         GenerateEquipmentButton.IsEnabled = false;
         EquipmentForgeLevelCombo.IsEnabled = false;
         EquipmentSocketCombo.IsEnabled = false;
         _affixes.Clear();
-        AffixQualityCombo.ItemsSource = null;
-        AllowedAffixCombo.ItemsSource = null;
+        RefreshAffixActions();
         if (EquipmentTemplateCombo.SelectedItem is not EquipmentTemplate template ||
             QualityCombo.SelectedItem is not RuleOption quality ||
             EquipmentLevelCombo.SelectedItem is not int level)
@@ -446,30 +490,29 @@ public partial class MainWindow : Window
             SocketRuleText.Text = _equipmentRules.AllowedSocketCounts.Count == 0
                 ? "桥接未提供符文孔规则，请更新桥接 DLL。当前仅保留原生随机。"
                 : $"开孔等级 {_equipmentRules.SocketLevelRequirement}，可选 0-{_equipmentRules.AllowedSocketCounts.Max()} 孔；默认原生随机。";
-            var affixCategories = _equipmentRules.AffixQualityLimits
-                .OrderBy(pair => pair.Key)
-                .Select(pair => new AffixCategoryOption
-                {
-                    Quality = pair.Key,
-                    Name = _equipmentRules.AffixQualityNames.TryGetValue(pair.Key, out var name) ? name : $"词条档位 {pair.Key}",
-                    Limit = pair.Value
-                })
-                .ToList();
-            AffixQualityCombo.ItemsSource = affixCategories;
-            AffixQualityCombo.SelectedIndex = affixCategories.Count > 0 ? 0 : -1;
+            using (_affixView.DeferRefresh())
+            {
+                _affixGrouping.GroupNames.Clear();
+                foreach (var pair in _equipmentRules.AffixQualityLimits.OrderBy(pair => pair.Key))
+                    if (pair.Value > 0)
+                        _affixGrouping.GroupNames.Add(_equipmentRules.AffixQualityNames.GetValueOrDefault(pair.Key)
+                            ?? $"档位 {pair.Key}");
+            }
             _affixes.Clear();
             foreach (var affix in _equipmentRules.GeneratedAffixes)
             {
                 // 自动生成的初始词条也默认使用当前装备规则允许的最高等级。
                 var editableAffix = CloneAffix(affix);
                 editableAffix.Level = _equipmentRules.MaximumAffixLevel;
+                editableAffix.Value = null;
                 _affixes.Add(editableAffix);
             }
+            RefreshAffixActions();
             var qualityLimits = string.Join("，", _equipmentRules.AffixQualityLimits
                 .OrderBy(pair => pair.Key)
                 .Select(pair => $"{(_equipmentRules.AffixQualityNames.TryGetValue(pair.Key, out var name) ? name : $"档位 {pair.Key}")}最多 {pair.Value} 条"));
             var maximumForgeLevel = _equipmentRules.AllowedForgeLevels.Max();
-            AffixRuleText.Text = $"游戏规则：锻造等级 0-{maximumForgeLevel}；总计最多 {_equipmentRules.MaximumAffixCount} 条；{qualityLimits}；词条等级 1-{_equipmentRules.MaximumAffixLevel}；合法候选 {_equipmentRules.AllowedAffixes.Count} 条；数值范围随词条等级联动但仅供参考，不限制输入，留空时由游戏随机。";
+            AffixRuleText.Text = $"游戏规则：锻造等级 0-{maximumForgeLevel}；总计最多 {_equipmentRules.MaximumAffixCount} 条；{qualityLimits}；词条等级 {_equipmentRules.MaximumAffixLevel}（只读）；合法候选 {_equipmentRules.AllowedAffixes.Count} 条；有范围的数值可下拉选择最小值至最大值或随机，特殊词条仅使用原生随机。";
             GenerateEquipmentButton.IsEnabled = true;
             SetStatus("已根据当前装备、品级和等级刷新游戏规则。", true);
         }
@@ -478,85 +521,200 @@ public partial class MainWindow : Window
             if (requestVersion != _rulesRequestVersion)
                 return;
             ClearEquipmentRules($"无法读取规则：{exception.Message}");
+            if (throwOnError)
+                throw;
             SetStatus($"读取装备规则失败：{exception.Message}", false);
         }
     }
 
-    private void AffixQualityCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private List<AffixOption> GetAvailableAffixes(AffixEdit? replacing = null, string? qualityName = null)
     {
-        if (_equipmentRules == null || AffixQualityCombo.SelectedItem is not AffixCategoryOption category)
+        if (_equipmentRules == null || (replacing == null && _affixes.Count >= _equipmentRules.MaximumAffixCount))
+            return new();
+        return _equipmentRules.AllowedAffixes
+            .Where(option => (replacing == null || option.Quality == replacing.Quality) &&
+                (qualityName == null || option.QualityName == qualityName) &&
+                !_affixes.Any(affix => !ReferenceEquals(affix, replacing) && affix.Id == option.Id) &&
+                _equipmentRules.AffixQualityLimits.TryGetValue(option.Quality, out var limit) &&
+                _affixes.Count(affix => !ReferenceEquals(affix, replacing) && affix.Quality == option.Quality) < limit)
+            .OrderBy(option => option.Quality)
+            .ThenBy(option => option.Id)
+            .GroupBy(option => option.Id)
+            .Select(group => group.First())
+            .ToList();
+    }
+
+    private void RefreshAffixActions()
+    {
+        foreach (var button in _affixAddButtons)
+            button.Visibility = button.DataContext is CollectionViewGroup group &&
+                GetAvailableAffixes(qualityName: group.Name?.ToString()).Count > 0
+                ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void AffixAddButton_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button button)
         {
-            AllowedAffixCombo.ItemsSource = null;
+            _affixAddButtons.Add(button);
+            RefreshAffixActions();
+        }
+    }
+
+    private void AffixAddButton_Unloaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button button)
+            _affixAddButtons.Remove(button);
+    }
+
+    private void AffixReplacement_DropDownOpened(object sender, EventArgs e)
+    {
+        if (sender is not ComboBox { DataContext: AffixEdit affix } combo)
+            return;
+        _updatingAffixChoices = true;
+        try
+        {
+            var options = GetAvailableAffixes(affix);
+            if (!options.Any(option => option.Id == affix.Id))
+                options.Insert(0, new AffixOption { Id = affix.Id, Quality = affix.Quality, Name = affix.Name });
+            combo.ItemsSource = options;
+            combo.SelectedItem = options.FirstOrDefault(option => option.Id == affix.Id);
+        }
+        finally
+        {
+            _updatingAffixChoices = false;
+        }
+    }
+
+    private void AffixReplacement_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingAffixChoices ||
+            sender is not ComboBox { DataContext: AffixEdit affix, SelectedItem: AffixOption option } ||
+            option.Id == affix.Id || !_affixes.Contains(affix))
+            return;
+        if (HasValidationError(AffixesGrid))
+        {
+            SetStatus("当前词条数据无效，请刷新游戏规则后再替换。", false);
+            AffixReplacement_DropDownOpened(sender, EventArgs.Empty);
             return;
         }
-
-        // 每次只显示当前词条档位的原生候选池，避免不同档位的数量规则混在一起。
-        var options = _equipmentRules.AllowedAffixes
-            .Where(option => option.Quality == category.Quality)
-            .OrderBy(option => option.Id)
-            .ToList();
-        AllowedAffixCombo.ItemsSource = options;
-        AllowedAffixCombo.SelectedIndex = options.Count > 0 ? 0 : -1;
+        if (!GetAvailableAffixes(affix).Any(candidate => candidate.Id == option.Id && candidate.Quality == option.Quality))
+        {
+            SetStatus("该词条已不可用于当前行，请重新打开下拉框。", false);
+            AffixReplacement_DropDownOpened(sender, EventArgs.Empty);
+            return;
+        }
+        var replacement = CreateAffix(option, affix.Level);
+        _affixes[_affixes.IndexOf(affix)] = replacement;
+        AffixesGrid.SelectedItem = replacement;
+        SetStatus($"已将“{affix.DisplayName}”替换为“{option.DisplayName}”，等级保留，数值按新词条重新设置。", true);
     }
+
+    private void AffixValue_DataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is not ComboBox { DataContext: AffixEdit affix } combo)
+            return;
+        _updatingAffixValues = true;
+        try
+        {
+            var range = affix.ValueRanges.FirstOrDefault(item => item.Level == affix.Level);
+            var options = range == null ? new AffixValueOptions() : new AffixValueOptions(range.Minimum, range.Maximum);
+            if (!options.Contains(new AffixValueOption(affix.Value)))
+            {
+                affix.Value = null;
+                SetStatus($"“{affix.DisplayName}”原数值不在当前游戏范围内，已改为原生随机。", false);
+            }
+            combo.SelectedIndex = -1;
+            combo.ItemsSource = options;
+            combo.SelectedIndex = options.IndexOf(new AffixValueOption(affix.Value));
+            combo.IsEnabled = range != null;
+            combo.ToolTip = range == null
+                ? "该词条没有可用的数值范围，使用游戏原生随机。"
+                : $"可选 {range.Minimum}-{range.Maximum}，或选择“随机”。";
+        }
+        catch (ArgumentOutOfRangeException exception)
+        {
+            combo.ItemsSource = null;
+            combo.IsEnabled = false;
+            GenerateEquipmentButton.IsEnabled = false;
+            SetStatus($"无法加载“{affix.DisplayName}”的数值选择：{exception.Message}", false);
+        }
+        finally
+        {
+            _updatingAffixValues = false;
+        }
+    }
+
+    private void AffixValue_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingAffixValues ||
+            sender is not ComboBox { DataContext: AffixEdit affix, SelectedItem: AffixValueOption option } ||
+            !_affixes.Contains(affix))
+            return;
+        if (option.Value is int value)
+        {
+            var range = affix.ValueRanges.FirstOrDefault(item => item.Level == affix.Level);
+            if (range == null || value < range.Minimum || value > range.Maximum)
+            {
+                SetStatus("该数值不在当前词条的游戏范围内，请重新选择。", false);
+                AffixValue_DataContextChanged(sender, new DependencyPropertyChangedEventArgs());
+                return;
+            }
+        }
+        affix.Value = option.Value;
+    }
+
+    private static AffixEdit CreateAffix(AffixOption option, int level) => new()
+    {
+        Id = option.Id,
+        Quality = option.Quality,
+        QualityName = option.QualityName,
+        Name = option.Name,
+        ValueRanges = option.ValueRanges.Select(range => new AffixValueRange
+        {
+            Level = range.Level, Minimum = range.Minimum, Maximum = range.Maximum
+        }).ToList(),
+        Level = level,
+        Value = null
+    };
 
     private void AddAffixButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_equipmentRules == null)
+        if (sender is not Button { DataContext: CollectionViewGroup group })
+            return;
+        if (HasValidationError(AffixesGrid))
         {
-            SetStatus("请先选择合法的装备、品级和等级。", false);
+            SetStatus("当前词条数据无效，请刷新游戏规则后再添加。", false);
             return;
         }
-        if (_affixes.Count >= _equipmentRules.MaximumAffixCount)
+        var option = GetAvailableAffixes(qualityName: group.Name?.ToString()).FirstOrDefault();
+        if (option == null || _equipmentRules == null)
         {
-            SetStatus($"当前品级最多允许 {_equipmentRules.MaximumAffixCount} 条词条。", false);
+            RefreshAffixActions();
+            SetStatus("当前规则下没有可继续添加的词条。", false);
             return;
         }
-        if (AllowedAffixCombo.SelectedItem is not AffixOption option)
-        {
-            SetStatus("当前组合没有可添加的合法词条。", false);
-            return;
-        }
-        if (_affixes.Any(affix => affix.Id == option.Id))
-        {
-            SetStatus("同一个词条不能重复添加。", false);
-            return;
-        }
-        var currentQualityCount = _affixes.Count(affix => affix.Quality == option.Quality);
-        if (!_equipmentRules.AffixQualityLimits.TryGetValue(option.Quality, out var qualityLimit) ||
-            currentQualityCount >= qualityLimit)
-        {
-            SetStatus($"{option.QualityName}最多允许 {qualityLimit} 条词条。", false);
-            return;
-        }
-        var defaultLevel = _equipmentRules.MaximumAffixLevel;
-        var defaultRange = option.ValueRanges.FirstOrDefault(range => range.Level == defaultLevel);
-        _affixes.Add(new AffixEdit
-        {
-            Id = option.Id,
-            Quality = option.Quality,
-            QualityName = option.QualityName,
-            Name = option.Name,
-            // 新增词条默认填入游戏当前规则允许的最高等级，用户仍可在表格中下调。
-            Level = defaultLevel,
-            ValueRanges = option.ValueRanges.Select(range => new AffixValueRange
-            {
-                Level = range.Level, Minimum = range.Minimum, Maximum = range.Maximum
-            }).ToList(),
-            // 有原生范围时默认最大值；特殊随机等无范围词条保持空值并交给游戏生成。
-            Value = defaultRange?.Maximum
-        });
-        SetStatus($"已添加词条 {option.Id}，提交前仍会由游戏规则复核。", true);
+        var added = CreateAffix(option, _equipmentRules.MaximumAffixLevel);
+        var previousIndex = -1;
+        for (var index = 0; index < _affixes.Count; index++)
+            if (_affixes[index].Quality == option.Quality)
+                previousIndex = index;
+        _affixes.Insert(previousIndex < 0 ? _affixes.Count : previousIndex + 1, added);
+        AffixesGrid.SelectedItem = added;
+        AffixesGrid.ScrollIntoView(added);
+        SetStatus($"已添加“{option.DisplayName}”，可通过下拉框替换。", true);
     }
 
     private void RemoveAffixButton_Click(object sender, RoutedEventArgs e)
     {
-        if (AffixesGrid.SelectedItem is not AffixEdit affix)
+        var affix = (sender as Button)?.DataContext as AffixEdit ?? AffixesGrid.SelectedItem as AffixEdit;
+        if (affix == null || !_affixes.Contains(affix))
         {
             SetStatus("请先在词条表格中选择要删除的一行。", false);
             return;
         }
         _affixes.Remove(affix);
-        SetStatus($"已从待生成装备中删除词条 {affix.Id}。", true);
+        SetStatus($"已从待生成装备中删除“{affix.DisplayName}”。", true);
     }
 
     private async void GenerateEquipmentButton_Click(object sender, RoutedEventArgs e)
@@ -565,7 +723,7 @@ public partial class MainWindow : Window
         {
             CommitGrid(AffixesGrid);
             if (HasValidationError(AffixesGrid))
-                throw new InvalidOperationException("词条等级和数值只能填写整数；词条数值可以留空并由游戏随机生成。");
+                throw new InvalidOperationException("词条数据无效，请刷新游戏规则并重新选择数值。");
             var template = EquipmentTemplateCombo.SelectedItem as EquipmentTemplate
                 ?? throw new InvalidOperationException("请选择装备模板。");
             var quality = QualityCombo.SelectedItem as RuleOption
@@ -586,6 +744,12 @@ public partial class MainWindow : Window
             {
                 if (affix.Level < 1 || affix.Level > _equipmentRules.MaximumAffixLevel)
                     throw new InvalidOperationException($"词条 {affix.Id} 的合法等级为 1-{_equipmentRules.MaximumAffixLevel}。");
+                if (affix.Value is int value)
+                {
+                    var range = affix.ValueRanges.FirstOrDefault(item => item.Level == affix.Level);
+                    if (range == null || value < range.Minimum || value > range.Maximum)
+                        throw new InvalidOperationException($"“{affix.DisplayName}”的数值不在游戏范围内，请通过下拉框重新选择或使用随机。");
+                }
             }
             var response = await BridgeClient.SendAsync(new EditorRequest
             {
@@ -650,16 +814,16 @@ public partial class MainWindow : Window
                 ?? throw new InvalidOperationException("请选择角色。");
             var response = await BridgeClient.SendAsync(new EditorRequest { Action = action, Hero = hero });
             EnsureSuccess(response);
-            var refreshed = response.Snapshot ?? throw new InvalidDataException("桥接没有返回更新后的角色数据。");
-            _snapshot = refreshed;
-            _talentSkillOptionCatalogs.Clear();
-            BlessingLevelCombo.ItemsSource = refreshed.BlessingLevels;
-            HeroQualityCombo.ItemsSource = refreshed.HeroQualities;
-            HeroCombo.ItemsSource = refreshed.Heroes;
-            HeroCombo.SelectedItem = refreshed.Heroes.FirstOrDefault(item => item.UniqueId == hero.UniqueId);
-            BindInventory(refreshed.Inventory);
+            try
+            {
+                await RefreshSnapshotAsync(response.Snapshot);
+            }
+            catch (Exception exception)
+            {
+                throw new InvalidOperationException($"角色修改已成功，但刷新失败：{exception.Message}。请勿重复提交，请点击连接 / 刷新重试。", exception);
+            }
             return response.Message;
-        });
+        }, refreshAfterSuccess: false);
     }
 
     private void PrepareTalentSkillOptions(HeroEdit hero)
@@ -690,6 +854,10 @@ public partial class MainWindow : Window
     private void RefreshTalentSkillOptions(HeroEdit hero)
     {
         var catalogs = _talentSkillOptionCatalogs[hero];
+        var basicSkillIds = hero.TalentSlots
+            .Where(item => item.Category == "基础技能")
+            .Select(item => item.SkillId)
+            .ToHashSet();
         var selectedSkillIds = hero.TalentSlots
             .Where(item => item.Category == "天赋技能")
             .Select(item => item.SkillId)
@@ -702,7 +870,8 @@ public partial class MainWindow : Window
             // 保留当前项，但不允许重新选择已替换的非候选技能或其他槽位占用的技能。
             slot.SkillOptions = catalog
                 .Where(option => option.TalentId == slot.TalentId ||
-                    (!option.IsCurrentOnly && !selectedSkillIds.Contains(option.SkillId)))
+                    (!option.IsCurrentOnly && !basicSkillIds.Contains(option.SkillId) &&
+                     !selectedSkillIds.Contains(option.SkillId)))
                 .ToList();
         }
     }
@@ -746,30 +915,47 @@ public partial class MainWindow : Window
         });
     }
 
-    private async Task RunAsync(Func<Task<string>> action)
+    private async Task RunAsync(Func<Task<string>> action, bool refreshAfterSuccess = true)
     {
+        if (_isBusy)
+            return;
+        _isBusy = true;
+        var editSucceeded = false;
         RefreshButton.IsEnabled = false;
-        WorkspaceTabs.IsEnabled = false;
+        WorkspaceTabs.IsHitTestVisible = false;
         ActivityProgress.Visibility = Visibility.Visible;
         SetStatus("正在处理，请稍候……", true);
         StatusDot.Fill = new SolidColorBrush(Color.FromRgb(251, 191, 36));
         try
         {
-            SetStatus(await action(), true);
+            var message = await action();
+            if (refreshAfterSuccess)
+            {
+                editSucceeded = true;
+                SetStatus("修改已成功，正在刷新游戏数据……", true);
+                await RefreshSnapshotAsync();
+                message += " 已刷新。";
+            }
+            SetStatus(message, true);
         }
         catch (TimeoutException)
         {
-            SetStatus("连接超时：请确认游戏已启动、桥接 Mod 已加载，并且已经进入游戏存档。", false);
+            SetStatus(editSucceeded
+                ? "修改已成功，但刷新超时。请勿重复提交，请点击连接 / 刷新重试。"
+                : "连接超时：请确认游戏已启动、桥接 Mod 已加载，并且已经进入游戏存档。", false);
         }
         catch (Exception exception)
         {
-            SetStatus($"操作失败：{exception.Message}", false);
+            SetStatus(editSucceeded
+                ? $"修改已成功，但刷新失败：{exception.Message}。请勿重复提交，请点击连接 / 刷新重试。"
+                : $"操作失败：{exception.Message}", false);
         }
         finally
         {
             _loadingControls = false;
             RefreshButton.IsEnabled = true;
-            WorkspaceTabs.IsEnabled = true;
+            WorkspaceTabs.IsHitTestVisible = true;
+            _isBusy = false;
             ActivityProgress.Visibility = Visibility.Collapsed;
         }
     }

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using System.Windows.Media.Imaging;
 
 namespace PathOfIdleEditor.App;
@@ -131,12 +132,15 @@ public sealed class InventoryTemplate
     [JsonIgnore] public BitmapSource? Icon => Presentation?.Icon;
     [JsonIgnore] public string IconFallback => string.IsNullOrEmpty(Name) ? "?" : Name[..1];
     [JsonIgnore] public string LevelLabel => Level > 0 ? $"Lv.{Level}" : $"Q{Quality}";
-    [JsonIgnore] public string Tooltip => $"{Display}\n{TypeName} · 品质 {Quality}\n{Description}\n{Presentation?.IconWarning}";
+    [JsonIgnore] public string NameSuffix => Type == 10 && Level > 0
+        ? $"Lv.{Level}" : string.IsNullOrWhiteSpace(QualityName) ? $"品级 {Quality}" : QualityName;
+    [JsonIgnore] public string Tooltip => $"{Display}\n{TypeName} · 品质 {Quality} · {NameSuffix}\n{Description}\n{Presentation?.IconWarning}";
     public int Type { get; set; }
     public string TypeName { get; set; } = "";
     public int Id { get; set; }
     public string Name { get; set; } = "";
     public int Quality { get; set; }
+    public string QualityName { get; set; } = "";
     public int Level { get; set; }
     public string LevelDescription { get; set; } = "";
     public string Display => string.IsNullOrWhiteSpace(LevelDescription)
@@ -200,6 +204,7 @@ public sealed class EquipmentTemplate
     [JsonIgnore] public BitmapSource? Icon => Presentation?.Icon;
     [JsonIgnore] public string IconFallback => string.IsNullOrEmpty(Name) ? "?" : Name[..1];
     [JsonIgnore] public string LevelLabel => PartName;
+    [JsonIgnore] public string NameSuffix => "";
     [JsonIgnore] public string Tooltip => $"{Display}\n{(SetId > 0 ? $"{JobName} · {SetName}\n" : "")}{Description}\n{Presentation?.IconWarning}";
     public int Id { get; set; }
     public string Name { get; set; } = "";
@@ -237,12 +242,18 @@ public sealed class EquipmentRules
     public List<AffixEdit> GeneratedAffixes { get; set; } = new();
 }
 
+internal static class AffixPresentation
+{
+    internal static string CleanName(string name) => Regex.Replace(name, @"\{\d+\}%?", "").Trim();
+}
+
 public sealed class AffixOption
 {
     public int Id { get; set; }
     public int Quality { get; set; }
     public string QualityName { get; set; } = "";
     public string Name { get; set; } = "";
+    [JsonIgnore] public string DisplayName => AffixPresentation.CleanName(Name);
     public List<AffixValueRange> ValueRanges { get; set; } = new();
     public string Display => $"{Id} · {Name}";
 }
@@ -255,6 +266,7 @@ public sealed class AffixEdit : INotifyPropertyChanged
     public int Quality { get; set; }
     public string QualityName { get; set; } = "";
     public string Name { get; set; } = "";
+    [JsonIgnore] public string DisplayName => AffixPresentation.CleanName(Name);
     public int Level
     {
         get => _level;
@@ -296,14 +308,6 @@ public sealed class AffixValueRange
     public int Level { get; set; }
     public int Minimum { get; set; }
     public int Maximum { get; set; }
-}
-
-public sealed class AffixCategoryOption
-{
-    public int Quality { get; set; }
-    public string Name { get; set; } = "";
-    public int Limit { get; set; }
-    public string Display => $"{Name} · 最多 {Limit} 条";
 }
 
 public sealed class HeroEdit
