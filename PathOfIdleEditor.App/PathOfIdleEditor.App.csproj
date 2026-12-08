@@ -7,7 +7,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>PathOfIdleEditor</AssemblyName>
     <RootNamespace>PathOfIdleEditor.App</RootNamespace>
+    <ApplicationIcon>Assets\Game.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\Game.ico" />
+  </ItemGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <!-- 论坛发布使用 Windows x64 自包含单文件，用户无需另装 .NET 桌面运行库。 -->

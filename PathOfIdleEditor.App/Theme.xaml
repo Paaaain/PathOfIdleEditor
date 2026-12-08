@@ -213,15 +213,8 @@
             <Grid.ColumnDefinitions><ColumnDefinition Width="184" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
             <Border Background="#101827" BorderBrush="#253247" BorderThickness="0,0,1,0">
               <DockPanel>
-                <StackPanel DockPanel.Dock="Top" Margin="24,28,16,30">
-                  <Border Width="40" Height="40" Background="#2563EB" CornerRadius="11" HorizontalAlignment="Left">
-                    <TextBlock Text="P" FontSize="24" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                  </Border>
-                  <TextBlock Text="PATH OF IDLE" Foreground="#E8EEF7" FontWeight="Bold" FontSize="15" Margin="0,14,0,5" />
-                  <TextBlock Text="存档编辑工作台" Foreground="#A1AFC4" FontSize="12" />
-                </StackPanel>
                 <Border DockPanel.Dock="Bottom" Margin="16,24" Background="#192538" CornerRadius="8" Padding="12">
-                  <StackPanel>
+                  <StackPanel Margin="0,28,0,0">
                     <TextBlock Text="编辑前请备份存档" Foreground="#BFDBFE" FontWeight="SemiBold" FontSize="12" />
                     <TextBlock Text="进入游戏存档后连接。&#10;修改成功会自动保存。" Foreground="#A1AFC4" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0" />
                   </StackPanel>

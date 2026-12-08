@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Text.Json.Serialization;
+using System.Windows.Media.Imaging;
 
 namespace PathOfIdleEditor.App;
 
@@ -11,6 +13,7 @@ public sealed class EditorRequest
     public InventoryItemEdit? InventoryItem { get; set; }
     public InventoryAddEdit? InventoryAdd { get; set; }
     public LordEdit? Lord { get; set; }
+    public CurrencyEdit? Currency { get; set; }
 }
 
 public sealed class EditorResponse
@@ -31,12 +34,15 @@ public sealed class EditorSnapshot
     public List<int> BlessingLevels { get; set; } = new();
     public List<RuleOption> HeroQualities { get; set; } = new();
     public List<HeroEdit> Heroes { get; set; } = new();
+    public Dictionary<int, TalentDefinition> TalentDefinitions { get; set; } = new();
+    public Dictionary<string, IconDefinition> Icons { get; set; } = new();
     public InventorySnapshot Inventory { get; set; } = new();
     public LordEdit Lord { get; set; } = new();
 }
 
 public sealed class LordEdit
 {
+    public Dictionary<string, IconDefinition> Icons { get; set; } = new();
     public int Level { get; set; }
     public int MaximumLevel { get; set; }
     public List<LordJobEdit> Jobs { get; set; } = new();
@@ -48,14 +54,36 @@ public sealed class LordJobLevelRule
     public int Level { get; set; }
     public int RequiredLordLevel { get; set; }
     public int TotalAttributePoints { get; set; }
-    public int MaximumTalentBonusLevel { get; set; }
+    public int? TalentPoints { get; set; }
+    public int? MasteryLevelCap { get; set; }
 }
 
-public sealed class LordJobEdit
+public sealed class LordJobEdit : INotifyPropertyChanged
 {
+    private int _level;
+    public string IconKey { get; set; } = "";
+    public string PortraitKey { get; set; } = "";
+    [JsonIgnore] public IconDefinition? Presentation { get; set; }
+    [JsonIgnore] public IconDefinition? Portrait { get; set; }
+    [JsonIgnore] public BitmapSource? Icon => Presentation?.Icon;
+    [JsonIgnore] public string IconFallback => string.IsNullOrEmpty(JobName) ? "?" : JobName[..1];
+    [JsonIgnore] public string Name => JobName;
+    [JsonIgnore] public string LevelLabel => $"Lv.{Level}";
+    [JsonIgnore] public string Tooltip => $"{JobName}魔偶\n等级 {Level}/{MaximumLevel}\n{Presentation?.IconWarning}";
     public int JobId { get; set; }
     public string JobName { get; set; } = "";
-    public int Level { get; set; }
+    public int Level
+    {
+        get => _level;
+        set
+        {
+            if (_level == value) return;
+            _level = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Level)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LevelLabel)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Tooltip)));
+        }
+    }
     public int MaximumLevel { get; set; }
     public int RequiredLordLevel { get; set; }
     public int TotalAttributePoints { get; set; }
@@ -69,10 +97,10 @@ public sealed class LordJobEdit
     public int IntelligenceMinimum { get; set; }
     public int IntelligenceMaximum { get; set; }
     public List<LordJobAttributeRule> AttributeRules { get; set; } = new();
-    public List<LordTalentBonusEdit> TalentBonuses { get; set; } = new();
     public string StrengthRange => $"{StrengthMinimum}-{StrengthMaximum}";
     public string DexterityRange => $"{DexterityMinimum}-{DexterityMaximum}";
     public string IntelligenceRange => $"{IntelligenceMinimum}-{IntelligenceMaximum}";
+    public event PropertyChangedEventHandler? PropertyChanged;
 }
 
 public sealed class LordJobAttributeRule
@@ -87,23 +115,23 @@ public sealed class LordJobAttributeRule
     public int IntelligenceMaximum { get; set; }
 }
 
-public sealed class LordTalentBonusEdit
-{
-    public int TalentId { get; set; }
-    public string Kind { get; set; } = "";
-    public string Name { get; set; } = "";
-    public int Level { get; set; }
-    public int MaximumLevel { get; set; }
-}
-
 public sealed class InventorySnapshot
 {
+    public Dictionary<string, IconDefinition> Icons { get; set; } = new();
+    public List<CurrencyEdit> Currencies { get; set; } = new();
     public List<InventoryTemplate> AvailableItems { get; set; } = new();
     public List<InventoryItemEdit> BagItems { get; set; } = new();
 }
 
 public sealed class InventoryTemplate
 {
+    public string IconKey { get; set; } = "";
+    public string Description { get; set; } = "";
+    [JsonIgnore] public IconDefinition? Presentation { get; set; }
+    [JsonIgnore] public BitmapSource? Icon => Presentation?.Icon;
+    [JsonIgnore] public string IconFallback => string.IsNullOrEmpty(Name) ? "?" : Name[..1];
+    [JsonIgnore] public string LevelLabel => Level > 0 ? $"Lv.{Level}" : $"Q{Quality}";
+    [JsonIgnore] public string Tooltip => $"{Display}\n{TypeName} · 品质 {Quality}\n{Description}\n{Presentation?.IconWarning}";
     public int Type { get; set; }
     public string TypeName { get; set; } = "";
     public int Id { get; set; }
@@ -116,8 +144,15 @@ public sealed class InventoryTemplate
         : $"{Id} · {Name} · {LevelDescription}";
 }
 
-public sealed class InventoryItemEdit
+public sealed class InventoryItemEdit : INotifyPropertyChanged
 {
+    private int _count;
+    public string IconKey { get; set; } = "";
+    [JsonIgnore] public IconDefinition? Presentation { get; set; }
+    [JsonIgnore] public BitmapSource? Icon => Presentation?.Icon;
+    [JsonIgnore] public string IconFallback => string.IsNullOrEmpty(Name) ? "?" : Name[..1];
+    [JsonIgnore] public string LevelLabel => $"Lv.{Level}";
+    [JsonIgnore] public string Tooltip => $"{Name} · ID {Id}\n{ContainerName} · 槽位 {FieldIndex}\n品质 {Quality} · 等级 {Level} · 数量 {Count}\n{Presentation?.IconWarning}";
     public int Container { get; set; }
     public string ContainerName { get; set; } = "";
     public int FieldIndex { get; set; }
@@ -127,7 +162,18 @@ public sealed class InventoryItemEdit
     public string Name { get; set; } = "";
     public int Quality { get; set; }
     public int Level { get; set; }
-    public int Count { get; set; }
+    public int Count
+    {
+        get => _count;
+        set
+        {
+            if (_count == value) return;
+            _count = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Count)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Tooltip)));
+        }
+    }
+    public event PropertyChangedEventHandler? PropertyChanged;
 }
 
 public sealed class InventoryAddEdit
@@ -148,11 +194,22 @@ public sealed class RuleOption
 
 public sealed class EquipmentTemplate
 {
+    public string IconKey { get; set; } = "";
+    public string Description { get; set; } = "";
+    [JsonIgnore] public IconDefinition? Presentation { get; set; }
+    [JsonIgnore] public BitmapSource? Icon => Presentation?.Icon;
+    [JsonIgnore] public string IconFallback => string.IsNullOrEmpty(Name) ? "?" : Name[..1];
+    [JsonIgnore] public string LevelLabel => PartName;
+    [JsonIgnore] public string Tooltip => $"{Display}\n{(SetId > 0 ? $"{JobName} · {SetName}\n" : "")}{Description}\n{Presentation?.IconWarning}";
     public int Id { get; set; }
     public string Name { get; set; } = "";
     public int Part { get; set; }
     public string PartName { get; set; } = "";
     public int BaseQuality { get; set; }
+    public int JobId { get; set; }
+    public string JobName { get; set; } = "";
+    public int SetId { get; set; }
+    public string SetName { get; set; } = "";
     public List<int> AllowedQualities { get; set; } = new();
     public string Display => $"{Id} · {Name}  /  {PartName}";
 }
@@ -163,6 +220,7 @@ public sealed class EquipmentEdit
     public int Quality { get; set; }
     public int Level { get; set; }
     public int ForgeLevel { get; set; }
+    public int? SocketCount { get; set; }
     public List<AffixEdit> Affixes { get; set; } = new();
 }
 
@@ -171,6 +229,8 @@ public sealed class EquipmentRules
     public int MaximumAffixCount { get; set; }
     public int MaximumAffixLevel { get; set; }
     public List<int> AllowedForgeLevels { get; set; } = new();
+    public int SocketLevelRequirement { get; set; }
+    public List<int> AllowedSocketCounts { get; set; } = new();
     public Dictionary<int, int> AffixQualityLimits { get; set; } = new();
     public Dictionary<int, string> AffixQualityNames { get; set; } = new();
     public List<AffixOption> AllowedAffixes { get; set; } = new();
@@ -286,7 +346,12 @@ public sealed class TalentSlotEdit : INotifyPropertyChanged
     private int _minimumLevel;
     private int _maximumLevel;
     private List<SkillOption> _skillOptions = new();
+    private bool _isSelected;
 
+    public int TreeRow { get; set; }
+    public int TreeColumn { get; set; }
+    public int RequiredHeroLevel { get; set; }
+    public bool IsLocked { get; set; }
     public int SlotId { get; set; }
     public bool IsAlien { get; set; }
     public bool IsInspired { get; set; }
@@ -338,16 +403,44 @@ public sealed class TalentSlotEdit : INotifyPropertyChanged
         set => SetField(ref _skillOptions, value);
     }
     public string LevelRange => $"{MinimumLevel} - {MaximumLevel}";
+    [JsonIgnore]
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set => SetField(ref _isSelected, value);
+    }
+    [JsonIgnore]
+    public SkillOption? CurrentOption => SkillOptions.FirstOrDefault(option => option.TalentId == TalentId);
+    [JsonIgnore]
+    public BitmapSource? Icon => CurrentOption?.Presentation?.Icon;
+    [JsonIgnore]
+    public string IconFallback => string.IsNullOrEmpty(Name) ? "?" : Name[..1];
+    [JsonIgnore]
+    public string LevelLabel => $"{Level}/{MaximumLevel}";
+    [JsonIgnore]
+    public bool IsLearned => Level > 0;
+    [JsonIgnore]
+    public string Tooltip => $"{Name}\n{Kind} · 位置 {SlotId}\n角色需求 {RequiredHeroLevel} 级 · 合法等级 {LevelRange}\n" +
+        (IsLocked ? "当前角色尚未解锁此节点；提交时仍按游戏规则校验。\n" : "") +
+        $"当前编辑等级 {Level}\n\n图鉴基础说明（实际数值以游戏为准）：\n{CurrentOption?.Presentation?.Description}\n{CurrentOption?.Presentation?.IconWarning}";
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    // 仅通知当前技能行发生变化，避免刷新整张 DataGrid 后递归创建 ComboBox。
     private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
     {
         if (EqualityComparer<T>.Default.Equals(field, value))
             return false;
         field = value;
         OnPropertyChanged(propertyName);
+        if (propertyName is nameof(TalentId) or nameof(SkillOptions))
+        {
+            OnPropertyChanged(nameof(CurrentOption));
+            OnPropertyChanged(nameof(Icon));
+        }
+        OnPropertyChanged(nameof(IconFallback));
+        OnPropertyChanged(nameof(LevelLabel));
+        OnPropertyChanged(nameof(IsLearned));
+        OnPropertyChanged(nameof(Tooltip));
         return true;
     }
 
@@ -363,7 +456,60 @@ public sealed class SkillOption
     public string JobName { get; set; } = "";
     public int MaximumLevel { get; set; }
     public bool IsCurrentOnly { get; set; }
+    [JsonIgnore]
+    public TalentDefinition? Presentation { get; set; }
+    [JsonIgnore]
+    public BitmapSource? Icon => Presentation?.Icon;
+    [JsonIgnore]
+    public string IconFallback => string.IsNullOrEmpty(Name) ? "?" : Name[..1];
+    [JsonIgnore]
+    public string LevelLabel => $"上限 {MaximumLevel}";
+    [JsonIgnore]
+    public string Tooltip => $"{Display}\n\n图鉴基础说明（实际数值以游戏为准）：\n{Presentation?.Description}\n{Presentation?.IconWarning}";
     public string Display => (string.IsNullOrWhiteSpace(JobName)
         ? $"{Name}  ·  上限 {MaximumLevel}"
         : $"{Name}  ·  {JobName}  ·  上限 {MaximumLevel}") + (IsCurrentOnly ? "  ·  当前存档（仅保留）" : "");
+}
+
+public class IconDefinition
+{
+    public string IconKey { get; set; } = "";
+    public string IconBase64 { get; set; } = "";
+    public string IconWarning { get; set; } = "";
+    [JsonIgnore]
+    public BitmapSource? Icon { get; private set; }
+
+    internal void LoadIcon()
+    {
+        if (Icon != null || string.IsNullOrEmpty(IconBase64))
+            return;
+        using var stream = new System.IO.MemoryStream(Convert.FromBase64String(IconBase64));
+        var bitmap = new BitmapImage();
+        bitmap.BeginInit();
+        bitmap.CacheOption = BitmapCacheOption.OnLoad;
+        bitmap.StreamSource = stream;
+        bitmap.EndInit();
+        bitmap.Freeze();
+        Icon = bitmap;
+    }
+
+}
+
+public sealed class TalentDefinition : IconDefinition
+{
+    public string Description { get; set; } = "";
+}
+
+public sealed class CurrencyEdit
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+    public string IconKey { get; set; } = "";
+    public int Count { get; set; }
+    public int MaximumCount { get; set; }
+    [JsonIgnore] public IconDefinition? Presentation { get; set; }
+    [JsonIgnore] public BitmapSource? Icon => Presentation?.Icon;
+    [JsonIgnore] public string Tooltip => $"{Name}\n" +
+        (MaximumCount > 0 ? $"当前游戏容量上限：{MaximumCount}" : "当前游戏未设置容量上限。") +
+        $"\n{Presentation?.IconWarning}";
 }

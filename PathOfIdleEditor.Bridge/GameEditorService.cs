@@ -38,25 +38,34 @@ internal static class GameEditorService
         snapshot.HeroQualities.Sort((a, b) => a.Value.CompareTo(b.Value));
 
         var partTable = TEquipPart.create();
+        var setTable = TEquipSets.create();
+        var jobTable = THeroJob.create();
         var templates = TEquip.create();
         var maximumHeroLevel = GetMaximumHeroLevel();
 
-        // 同类装备会共享游戏随机池参数；缓存池结果可显著减少主线程中的原生调用次数。
-        var qualityPoolCache = new Dictionary<string, HashSet<int>>();
         foreach (var pair in templates)
         {
             var value = pair.Value;
             if (value == null)
                 continue;
+            var set = value.setsId > 0 && setTable.ContainsKey(value.setsId) ? setTable[value.setsId] : null;
+            var jobId = set != null && set.jobId > 0 ? set.jobId : value.jobId;
             snapshot.EquipmentTemplates.Add(new EquipmentTemplate
             {
+                IconKey = value.icon ?? "",
+                Description = GameIconService.CleanDescription(value.des),
                 Id = value.id,
                 Name = value.name ?? $"装备 {value.id}",
                 Part = value.part,
                 PartName = partTable.ContainsKey(value.part) ? partTable[value.part].name : $"部位 {value.part}",
                 BaseQuality = value.baseQuality,
-                AllowedQualities = GetAllowedQualities(value, snapshot.EquipmentQualities, qualityPoolCache)
+                JobId = jobId,
+                JobName = jobId == 0 ? "通用" : jobTable.ContainsKey(jobId) ? jobTable[jobId].name : $"职业 {jobId}",
+                SetId = value.setsId,
+                SetName = set?.name ?? (value.setsId > 0 ? $"套装 {value.setsId}" : ""),
+                AllowedQualities = GetAllowedQualities(value, snapshot.EquipmentQualities)
             });
+            GameIconService.Add(snapshot.Icons, value.icon ?? "");
         }
         snapshot.EquipmentTemplates.Sort((a, b) => a.Id.CompareTo(b.Id));
 
@@ -68,6 +77,7 @@ internal static class GameEditorService
         }
         snapshot.Inventory = GetInventorySnapshot(lord);
         snapshot.Lord = CreateLordEdit(lord);
+        TalentPresentationService.Populate(snapshot);
         return snapshot;
     }
 
@@ -92,11 +102,11 @@ internal static class GameEditorService
                 RequiredLordLevel = GetRequiredLordLevel(pair.Key, jobLevels),
                 // TJobLevel.totalAttr 是从该级升到下一级时新增的点数，不是当前等级总点数。
                 TotalAttributePoints = GetCumulativeLordJobAttributeTotal(pair.Key, jobLevels),
-                MaximumTalentBonusLevel = pair.Value.masteryMaxLevel
+                TalentPoints = pair.Value.talentPoint,
+                MasteryLevelCap = pair.Value.masteryMaxLevel
             });
         }
         result.JobLevelRules.Sort((a, b) => a.Level.CompareTo(b.Level));
-        var talentTable = TTalent.create();
         foreach (var pair in lord.jobDic)
         {
             var runtime = pair.Value;
@@ -105,9 +115,10 @@ internal static class GameEditorService
                 continue;
             if (!jobLevels.ContainsKey(save.level) || jobLevels[save.level] == null)
                 throw new InvalidOperationException($"魔偶等级 {save.level} 不存在于当前游戏等级表中。");
-            var levelRule = jobLevels[save.level];
             var edit = new LordJobEdit
             {
+                IconKey = runtime.tHeroJobData?.toyHead ?? "",
+                PortraitKey = runtime.tHeroJobData?.toy ?? "",
                 JobId = save.jobId,
                 JobName = runtime.tHeroJobData?.name ?? $"职业 {save.jobId}",
                 Level = save.level,
@@ -120,24 +131,9 @@ internal static class GameEditorService
             foreach (var rule in result.JobLevelRules)
                 edit.AttributeRules.Add(CreateLordJobAttributeRule(runtime, rule, jobLevels));
             ApplyLordJobAttributeRule(edit, edit.AttributeRules.Find(item => item.Level == edit.Level));
-            // LordTalentData.Create 接收 TTalent.id；魔偶项目是当前职业下带 masteryId 的天赋。
-            // 直接从表中枚举全部合法项，未获得项显示为 0，避免依赖尚未建立的运行时列表。
-            foreach (var talentPair in talentTable)
-            {
-                var talent = talentPair.Value;
-                if (talent == null || talent.jobId != save.jobId || talent.masteryId <= 0)
-                    continue;
-                edit.TalentBonuses.Add(new LordTalentBonusEdit
-                {
-                    TalentId = talent.id,
-                    Kind = talent.skillId > 0 ? "技能" : "天赋/专精",
-                    Name = GetTalentDisplayName(talent),
-                    Level = save.talentDic.ContainsKey(talent.id) ? save.talentDic[talent.id] : 0,
-                    MaximumLevel = Math.Max(0, levelRule.masteryMaxLevel)
-                });
-            }
-            edit.TalentBonuses.Sort((a, b) => a.TalentId.CompareTo(b.TalentId));
             result.Jobs.Add(edit);
+            GameIconService.Add(result.Icons, edit.PortraitKey, 256);
+            GameIconService.Add(result.Icons, edit.IconKey);
         }
         result.Jobs.Sort((a, b) => a.JobId.CompareTo(b.JobId));
         return result;
@@ -165,8 +161,7 @@ internal static class GameEditorService
             var jobChanged = request.Level != currentSave.level ||
                 request.Strength != ReadLordJobAttribute(runtime, EAttrType.STR) ||
                 request.Dexterity != ReadLordJobAttribute(runtime, EAttrType.DEX) ||
-                request.Intelligence != ReadLordJobAttribute(runtime, EAttrType.INT) ||
-                HasLordTalentChanges(runtime, request.TalentBonuses);
+                request.Intelligence != ReadLordJobAttribute(runtime, EAttrType.INT);
             if (!jobChanged)
                 continue;
             if (!jobLevels.ContainsKey(request.Level))
@@ -187,18 +182,6 @@ internal static class GameEditorService
             if (attributeTotal != attributeRule.TotalAttributePoints)
                 throw new InvalidOperationException($"“{request.JobName}”{request.Level} 级的力量、敏捷、智力累计总和必须为 {attributeRule.TotalAttributePoints}，当前为 {attributeTotal}。");
 
-            var currentTalentIds = GetLordTalentIds(currentSave.jobId);
-            if (request.TalentBonuses.Count != currentTalentIds.Count)
-                throw new InvalidOperationException($"“{request.JobName}”的天赋加成列表已经变化，请刷新后重试。");
-            var requestedTalentIds = new HashSet<int>();
-            foreach (var talent in request.TalentBonuses)
-            {
-                if (!requestedTalentIds.Add(talent.TalentId) || !currentTalentIds.Contains(talent.TalentId))
-                    throw new InvalidOperationException($"“{request.JobName}”包含无效的天赋加成 {talent.TalentId}。");
-                var maximumTalentLevel = Math.Max(0, rule.masteryMaxLevel);
-                if (talent.Level < 0 || talent.Level > maximumTalentLevel)
-                    throw new InvalidOperationException($"“{request.JobName}”的“{talent.Name}”等级加成合法范围为 0-{maximumTalentLevel}。");
-            }
             validated.Add((runtime, request, rule));
         }
         lord.saveLordData.level = edit.Level;
@@ -210,34 +193,29 @@ internal static class GameEditorService
             var save = runtime.saveLordJobData;
             var previousLevel = save.level;
             var previousRule = runtime.tJobLevelData;
-            var previousAttributes = CopyIntDictionary(save.attrUpDic);
-            var previousTalents = CopyIntDictionary(save.talentDic);
+            var appliedNewAttributes = false;
             try
             {
                 runtime.RemoveJobAttrUp();
                 save.level = entry.Request.Level;
                 runtime.tJobLevelData = entry.Rule;
-                save.attrUpDic[(int)EAttrType.STR] = entry.Request.Strength;
-                save.attrUpDic[(int)EAttrType.DEX] = entry.Request.Dexterity;
-                save.attrUpDic[(int)EAttrType.INT] = entry.Request.Intelligence;
-                save.talentDic.Clear();
-                foreach (var talent in entry.Request.TalentBonuses)
-                    if (talent.Level > 0)
-                        save.talentDic[talent.TalentId] = talent.Level;
-                // 原生初始化会重建显示列表、技能加成和等级锁，再把新属性加成应用到对应职业角色。
+                // 固定成长由 Init 重建；旧版 attrUpDic 可能为空，不再读写。
                 runtime.Init();
                 runtime.AddJobAttrUp();
+                appliedNewAttributes = true;
+                lord.RefreshJobTalentBonuses(save.jobId);
             }
             catch (Exception exception)
             {
-                // 原生初始化失败时恢复本次写入前的内存数据，避免游戏继续运行在半修改状态。
+                // 原生更新失败时撤销新加成，再重建修改前的等级与加成。
+                if (appliedNewAttributes)
+                    runtime.RemoveJobAttrUp();
                 save.level = previousLevel;
                 runtime.tJobLevelData = previousRule;
-                RestoreIntDictionary(save.attrUpDic, previousAttributes);
-                RestoreIntDictionary(save.talentDic, previousTalents);
                 runtime.Init();
                 runtime.AddJobAttrUp();
-                throw new InvalidOperationException($"“{entry.Request.JobName}”初始化失败，修改已回滚：{exception.Message}", exception);
+                lord.RefreshJobTalentBonuses(save.jobId);
+                throw new InvalidOperationException($"“{entry.Request.JobName}”更新失败，修改已回滚：{exception.Message}", exception);
             }
         }
         SaveNow();
@@ -287,46 +265,6 @@ internal static class GameEditorService
             if (attribute != null && attribute.type == type)
                 return attribute.value;
         return 0;
-    }
-
-    private static Dictionary<int, int> CopyIntDictionary(
-        Il2CppSystem.Collections.Generic.Dictionary<int, int> source)
-    {
-        var result = new Dictionary<int, int>();
-        foreach (var pair in source) result[pair.Key] = pair.Value;
-        return result;
-    }
-
-    private static void RestoreIntDictionary(
-        Il2CppSystem.Collections.Generic.Dictionary<int, int> target,
-        Dictionary<int, int> source)
-    {
-        target.Clear();
-        foreach (var pair in source) target[pair.Key] = pair.Value;
-    }
-
-    private static HashSet<int> GetLordTalentIds(int jobId)
-    {
-        var result = new HashSet<int>();
-        foreach (var pair in TTalent.create())
-            if (pair.Value != null && pair.Value.jobId == jobId && pair.Value.masteryId > 0)
-                result.Add(pair.Key);
-        return result;
-    }
-
-    private static bool HasLordTalentChanges(LordJobData runtime, List<LordTalentBonusEdit> requested)
-    {
-        var save = runtime.saveLordJobData;
-        var currentIds = GetLordTalentIds(save.jobId);
-        if (currentIds.Count != requested.Count)
-            return true;
-        foreach (var talent in requested)
-        {
-            var currentLevel = save.talentDic.ContainsKey(talent.TalentId) ? save.talentDic[talent.TalentId] : 0;
-            if (!currentIds.Contains(talent.TalentId) || currentLevel != talent.Level)
-                return true;
-        }
-        return false;
     }
 
     private static LordJobAttributeRule CreateLordJobAttributeRule(
@@ -470,7 +408,84 @@ internal static class GameEditorService
             var typeCompare = a.Type.CompareTo(b.Type);
             return typeCompare != 0 ? typeCompare : a.FieldIndex.CompareTo(b.FieldIndex);
         });
+        var town = Game.dataMgr?.nowSeasonData?.townData
+            ?? throw new InvalidOperationException("请先进入游戏存档。");
+        var resTable = TRes.create();
+        foreach (var type in new[] { EResType.gold, EResType.blood, EResType.bone })
+        {
+            var id = (int)type;
+            if (!resTable.ContainsKey(id) || resTable[id] == null)
+                throw new InvalidOperationException($"当前游戏资源表缺少资源 {id}。");
+            var rule = resTable[id];
+            snapshot.Currencies.Add(new CurrencyEdit
+            {
+                Id = id, Name = rule.name ?? $"资源 {id}", IconKey = rule.icon ?? "",
+                Count = town.GetRes(type), MaximumCount = town.GetResMax(type)
+            });
+        }
+        PopulateInventoryIcons(snapshot);
         return snapshot;
+    }
+
+    internal static EditorResponse UpdateCurrency(CurrencyEdit edit)
+    {
+        if (edit.Id != (int)EResType.gold && edit.Id != (int)EResType.blood && edit.Id != (int)EResType.bone)
+            throw new InvalidOperationException("只允许在资源行修改金币、血液和圣骨。");
+        if (edit.Count < 0)
+            throw new InvalidOperationException("资源数量不能小于 0。");
+        var lord = GetLord();
+        var town = Game.dataMgr.nowSeasonData.townData;
+        var type = (EResType)edit.Id;
+        var current = town.GetRes(type);
+        var maximum = town.GetResMax(type);
+        if (maximum > 0 && edit.Count > maximum && edit.Count > current)
+            throw new InvalidOperationException($"当前游戏允许该资源最多 {maximum}，不能增加到 {edit.Count}。");
+        if (edit.Count != current)
+            town.AddRes(type, checked(edit.Count - current));
+        if (town.GetRes(type) != edit.Count)
+            throw new InvalidOperationException("游戏未按请求设置资源数量，请刷新后查看当前数量。");
+        SaveNow();
+        return new EditorResponse
+        {
+            Success = true,
+            Message = $"已将资源数量设置为 {edit.Count}。",
+            Inventory = GetInventorySnapshot(lord)
+        };
+    }
+
+    private static void PopulateInventoryIcons(InventorySnapshot snapshot)
+    {
+        var resources = TRes.create();
+        var tools = TTool.create();
+        var runes = TRune.create();
+        var curios = TCurio.create();
+        foreach (var item in snapshot.AvailableItems)
+        {
+            switch ((EItemType)item.Type)
+            {
+                case EItemType.res when resources.ContainsKey(item.Id):
+                    item.IconKey = resources[item.Id].icon ?? "";
+                    item.Description = resources[item.Id].des ?? "";
+                    break;
+                case EItemType.tool when tools.ContainsKey(item.Id):
+                    item.IconKey = tools[item.Id].icon ?? "";
+                    item.Description = tools[item.Id].des ?? "";
+                    break;
+                case EItemType.rune when runes.ContainsKey(item.Id):
+                    item.IconKey = runes[item.Id].icon ?? "";
+                    break;
+                case EItemType.curio when curios.ContainsKey(item.Id):
+                    item.IconKey = curios[item.Id].icon ?? "";
+                    item.Description = curios[item.Id].des ?? "";
+                    break;
+            }
+            item.Description = GameIconService.CleanDescription(item.Description);
+            GameIconService.Add(snapshot.Icons, item.IconKey);
+        }
+        foreach (var item in snapshot.BagItems)
+            GameIconService.Add(snapshot.Icons, item.IconKey);
+        foreach (var currency in snapshot.Currencies)
+            GameIconService.Add(snapshot.Icons, currency.IconKey);
     }
 
     internal static EditorResponse UpdateInventoryItem(InventoryItemEdit edit)
@@ -609,6 +624,7 @@ internal static class GameEditorService
                 continue;
             snapshot.BagItems.Add(new InventoryItemEdit
             {
+                IconKey = itemData.iconStr ?? "",
                 Container = container,
                 ContainerName = containerName,
                 FieldIndex = fieldSave.index,
@@ -648,7 +664,9 @@ internal static class GameEditorService
         var effectiveTemplate = ResolveGeneratedEquipmentTemplate(preview, template);
         var rules = new EquipmentRules
         {
-            MaximumAffixLevel = Math.Max(1, levelData.affixMaxLevel)
+            MaximumAffixLevel = Math.Max(1, levelData.affixMaxLevel),
+            SocketLevelRequirement = TConstant.equipSlotLevel,
+            AllowedSocketCounts = GetAllowedSocketCounts(edit.Quality, edit.Level)
         };
         var equipmentLevelTable = TEquipLevel.create();
         // 游戏称该系统为“锻造”。锻造等级必须同时存在于锻造表，且基础等级加锻造等级后仍有装备等级数据。
@@ -820,6 +838,8 @@ internal static class GameEditorService
         var rules = GetEquipmentRules(edit);
         if (!rules.AllowedForgeLevels.Contains(edit.ForgeLevel))
             throw new InvalidOperationException($"锻造等级 {edit.ForgeLevel} 不适用于当前装备等级。");
+        if (edit.SocketCount.HasValue && !rules.AllowedSocketCounts.Contains(edit.SocketCount.Value))
+            throw new InvalidOperationException($"符文孔数量 {edit.SocketCount.Value} 不适用于当前装备品质和等级。");
         if (edit.Affixes.Count > rules.MaximumAffixCount)
             throw new InvalidOperationException($"当前品级最多允许 {rules.MaximumAffixCount} 条词条。");
 
@@ -883,13 +903,16 @@ internal static class GameEditorService
             saveItem.affixList.Add(saveAffix);
         }
 
+        if (edit.SocketCount.HasValue)
+            SetEquipmentSocketCount(saveItem, effectiveTemplate, edit.SocketCount.Value);
+
         // 第三个参数是 needCount，普通背包实例必须为 0，否则图标会显示“数量/1”。
         var item = ItemData.Create(saveItem, EItemPosType.bag, 0)
             ?? throw new InvalidOperationException("游戏创建运行时装备数据失败。");
         if (!lord.lordBagData.addItemToBag(item))
             throw new InvalidOperationException("领主背包已满，装备没有加入存档。");
         SaveNow();
-        return $"已生成“{template.name}”：品级 {edit.Quality}，等级 {edit.Level}，锻造 +{edit.ForgeLevel}，{edit.Affixes.Count} 条词条。";
+        return $"已生成“{template.name}”：品级 {edit.Quality}，等级 {edit.Level}，锻造 +{edit.ForgeLevel}，{saveItem.slotCount} 个符文孔，{edit.Affixes.Count} 条词条。";
     }
 
     internal static string UpdateHero(HeroEdit edit)
@@ -1168,8 +1191,14 @@ internal static class GameEditorService
                 isBaseSkill ? "基础技能" : isTalentSkill ? "天赋技能" : "天赋专精";
             var categoryOrder = isBaseSkill ? 0 : isTalentSkill ? 1 : isTalentMastery ? 2 :
                 saved.isAlien ? 3 : saved.isInspired ? 4 : 2;
+            var position = TableData.getTTalentPosData(saved.posId);
+            var floor = currentRuntime?.tTalentFloorData ?? TableData.getTTalentFloorData(currentTable.floor);
             var slot = new TalentSlotEdit
             {
+                TreeRow = position?.row ?? currentTable.floor,
+                TreeColumn = position?.col ?? currentTable.index,
+                RequiredHeroLevel = floor?.heroLevel ?? 1,
+                IsLocked = currentRuntime?.IsLock() ?? false,
                 SlotId = pair.Key,
                 TalentId = saved.id,
                 SkillId = currentTable.skillId,
@@ -1328,36 +1357,59 @@ internal static class GameEditorService
 
     private static List<int> GetAllowedQualities(
         TEquip template,
-        List<RuleOption> qualities,
-        Dictionary<string, HashSet<int>>? poolCache = null)
+        List<RuleOption> qualities)
     {
         var result = new List<int>();
         foreach (var quality in qualities)
         {
-            try
+            // 精良、稀有和魔法是实例品质，共用普通模板；掉落池的精确 baseQuality 筛选不适合作为制作资格。
+            var templateQuality = (EItemQualityType)quality.Value switch
             {
-                // CollectRandomEquipIds 是游戏生成装备时使用的筛选入口，比写死品级映射更耐更新。
-                var cacheKey = $"{quality.Value}:{template.part}:{template.minType}:{template.specialGet}:{template.boxLevel}";
-                HashSet<int>? cachedIds = null;
-                if (poolCache == null || !poolCache.TryGetValue(cacheKey, out cachedIds))
-                {
-                    cachedIds = new HashSet<int>();
-                    var ids = EquipSys.CollectRandomEquipIds(quality.Value, template.part, template.minType,
-                        template.specialGet, template.boxLevel);
-                    for (var i = 0; ids != null && i < ids.Count; i++) cachedIds.Add(ids[i]);
-                    poolCache?.Add(cacheKey, cachedIds);
-                }
-                if (cachedIds.Contains(template.id) || quality.Value == template.baseQuality)
-                    result.Add(quality.Value);
-            }
-            catch
-            {
-                if (quality.Value == template.baseQuality)
-                    result.Add(quality.Value);
-            }
+                EItemQualityType.fine or EItemQualityType.rare or EItemQualityType.magic => (int)EItemQualityType.common,
+                _ => quality.Value
+            };
+            if (templateQuality == template.baseQuality)
+                result.Add(quality.Value);
         }
         result.Sort();
         return result;
+    }
+
+    private static List<int> GetAllowedSocketCounts(int quality, int level)
+    {
+        var maximum = 0;
+        if (level >= TConstant.equipSlotLevel)
+        {
+            var raw = TEquipQuality.create()[quality].slotCountArr;
+            if (raw != null)
+            {
+                var slots = raw.Cast<Il2CppSystem.Array>();
+                for (var row = 0; row < slots.GetLength(0); row++)
+                    if (slots.GetValue(row, 1).Unbox<int>() > 0)
+                        maximum = Math.Max(maximum, slots.GetValue(row, 0).Unbox<int>());
+            }
+        }
+        var counts = new List<int>();
+        for (var count = 0; count <= maximum; count++)
+            counts.Add(count);
+        return counts;
+    }
+
+    private static void SetEquipmentSocketCount(SaveItemData save, TEquip template, int count)
+    {
+        var slotQuality = TEquipLevel.create()[save.level].inlayRuneQuality;
+        save.slotRuneList.Clear();
+        for (var index = 0; index < count; index++)
+        {
+            // 与原生 EquipRandomSlot 一致：武器末孔、护具首孔可能随机使用另一种孔型。
+            var attack = template.part <= 3;
+            if (count > 1 && index == (attack ? count - 1 : 0) && UnityEngine.Random.Range(0, 2) == 1)
+                attack = !attack;
+            var slot = SaveSlotRuneData.Create(index, attack ? ERuneSlotType.atk : ERuneSlotType.def, slotQuality)
+                ?? throw new InvalidOperationException($"游戏拒绝创建第 {index + 1} 个符文孔。");
+            save.slotRuneList.Add(slot);
+        }
+        save.slotCount = count;
     }
 
     private static HeroData FindHero(LordData lord, int uniqueId)

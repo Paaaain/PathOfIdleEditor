@@ -11,6 +11,7 @@ internal sealed class EditorRequest
     public InventoryItemEdit? InventoryItem { get; set; }
     public InventoryAddEdit? InventoryAdd { get; set; }
     public LordEdit? Lord { get; set; }
+    public CurrencyEdit? Currency { get; set; }
 }
 
 internal sealed class EditorResponse
@@ -31,12 +32,15 @@ internal sealed class EditorSnapshot
     public List<int> BlessingLevels { get; set; } = new();
     public List<RuleOption> HeroQualities { get; set; } = new();
     public List<HeroEdit> Heroes { get; set; } = new();
+    public Dictionary<int, TalentDefinition> TalentDefinitions { get; set; } = new();
+    public Dictionary<string, IconDefinition> Icons { get; set; } = new();
     public InventorySnapshot Inventory { get; set; } = new();
     public LordEdit Lord { get; set; } = new();
 }
 
 internal sealed class LordEdit
 {
+    public Dictionary<string, IconDefinition> Icons { get; set; } = new();
     public int Level { get; set; }
     public int MaximumLevel { get; set; }
     public List<LordJobEdit> Jobs { get; set; } = new();
@@ -48,11 +52,14 @@ internal sealed class LordJobLevelRule
     public int Level { get; set; }
     public int RequiredLordLevel { get; set; }
     public int TotalAttributePoints { get; set; }
-    public int MaximumTalentBonusLevel { get; set; }
+    public int? TalentPoints { get; set; }
+    public int? MasteryLevelCap { get; set; }
 }
 
 internal sealed class LordJobEdit
 {
+    public string IconKey { get; set; } = "";
+    public string PortraitKey { get; set; } = "";
     public int JobId { get; set; }
     public string JobName { get; set; } = "";
     public int Level { get; set; }
@@ -69,7 +76,6 @@ internal sealed class LordJobEdit
     public int IntelligenceMinimum { get; set; }
     public int IntelligenceMaximum { get; set; }
     public List<LordJobAttributeRule> AttributeRules { get; set; } = new();
-    public List<LordTalentBonusEdit> TalentBonuses { get; set; } = new();
 }
 
 internal sealed class LordJobAttributeRule
@@ -84,23 +90,18 @@ internal sealed class LordJobAttributeRule
     public int IntelligenceMaximum { get; set; }
 }
 
-internal sealed class LordTalentBonusEdit
-{
-    public int TalentId { get; set; }
-    public string Kind { get; set; } = "";
-    public string Name { get; set; } = "";
-    public int Level { get; set; }
-    public int MaximumLevel { get; set; }
-}
-
 internal sealed class InventorySnapshot
 {
+    public Dictionary<string, IconDefinition> Icons { get; set; } = new();
+    public List<CurrencyEdit> Currencies { get; set; } = new();
     public List<InventoryTemplate> AvailableItems { get; set; } = new();
     public List<InventoryItemEdit> BagItems { get; set; } = new();
 }
 
 internal sealed class InventoryTemplate
 {
+    public string IconKey { get; set; } = "";
+    public string Description { get; set; } = "";
     public int Type { get; set; }
     public string TypeName { get; set; } = "";
     public int Id { get; set; }
@@ -112,6 +113,7 @@ internal sealed class InventoryTemplate
 
 internal sealed class InventoryItemEdit
 {
+    public string IconKey { get; set; } = "";
     // 0 为普通背包，1 为优先存放道具的 5x5 道具袋。
     public int Container { get; set; }
     public string ContainerName { get; set; } = "";
@@ -142,11 +144,17 @@ internal sealed class RuleOption
 
 internal sealed class EquipmentTemplate
 {
+    public string IconKey { get; set; } = "";
+    public string Description { get; set; } = "";
     public int Id { get; set; }
     public string Name { get; set; } = "";
     public int Part { get; set; }
     public string PartName { get; set; } = "";
     public int BaseQuality { get; set; }
+    public int JobId { get; set; }
+    public string JobName { get; set; } = "";
+    public int SetId { get; set; }
+    public string SetName { get; set; } = "";
     public List<int> AllowedQualities { get; set; } = new();
 }
 
@@ -156,6 +164,7 @@ internal sealed class EquipmentEdit
     public int Quality { get; set; }
     public int Level { get; set; }
     public int ForgeLevel { get; set; }
+    public int? SocketCount { get; set; }
     public List<AffixEdit> Affixes { get; set; } = new();
 }
 
@@ -165,6 +174,8 @@ internal sealed class EquipmentRules
     public int MaximumAffixCount { get; set; }
     public int MaximumAffixLevel { get; set; }
     public List<int> AllowedForgeLevels { get; set; } = new();
+    public int SocketLevelRequirement { get; set; }
+    public List<int> AllowedSocketCounts { get; set; } = new();
     public Dictionary<int, int> AffixQualityLimits { get; set; } = new();
     public Dictionary<int, string> AffixQualityNames { get; set; } = new();
     public List<AffixOption> AllowedAffixes { get; set; } = new();
@@ -230,6 +241,10 @@ internal sealed class GrowthAttributeEdit
 
 internal sealed class TalentSlotEdit
 {
+    public int TreeRow { get; set; }
+    public int TreeColumn { get; set; }
+    public int RequiredHeroLevel { get; set; }
+    public bool IsLocked { get; set; }
     // SlotId 是存档字典键，TalentId 是该位置当前选择的天赋/技能定义 ID。
     public int SlotId { get; set; }
     public int TalentId { get; set; }
@@ -255,4 +270,25 @@ internal sealed class SkillOption
     public string JobName { get; set; } = "";
     public int MaximumLevel { get; set; }
     public bool IsCurrentOnly { get; set; }
+}
+
+internal class IconDefinition
+{
+    public string IconKey { get; set; } = "";
+    public string IconBase64 { get; set; } = "";
+    public string IconWarning { get; set; } = "";
+}
+
+internal sealed class TalentDefinition : IconDefinition
+{
+    public string Description { get; set; } = "";
+}
+
+internal sealed class CurrencyEdit
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+    public string IconKey { get; set; } = "";
+    public int Count { get; set; }
+    public int MaximumCount { get; set; }
 }

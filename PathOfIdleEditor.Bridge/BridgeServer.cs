@@ -63,6 +63,7 @@ internal static class BridgeServer
         "inventory" => new EditorResponse { Success = true, Message = "已刷新背包物品。", Inventory = GameEditorService.GetInventorySnapshot() },
         "updateInventoryItem" when request.InventoryItem != null => GameEditorService.UpdateInventoryItem(request.InventoryItem),
         "addInventoryItem" when request.InventoryAdd != null => GameEditorService.AddInventoryItem(request.InventoryAdd),
+        "updateCurrency" when request.Currency != null => GameEditorService.UpdateCurrency(request.Currency),
         _ => new EditorResponse { Success = false, Message = $"不支持的请求：{request.Action}" }
     };
 

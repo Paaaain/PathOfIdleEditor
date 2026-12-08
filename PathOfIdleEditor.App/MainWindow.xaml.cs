@@ -6,7 +6,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
-using System.Windows.Threading;
 
 namespace PathOfIdleEditor.App;
 
@@ -20,7 +19,6 @@ public partial class MainWindow : Window
     private ICollectionView? _inventoryTemplateView;
     private ICollectionView? _inventoryView;
     private readonly Dictionary<HeroEdit, Dictionary<int, List<SkillOption>>> _talentSkillOptionCatalogs = new();
-    private bool _refreshingTalentSkillOptions;
     private bool _loadingControls;
     private int _rulesRequestVersion;
 
@@ -43,18 +41,21 @@ public partial class MainWindow : Window
             _talentSkillOptionCatalogs.Clear();
 
             _loadingControls = true;
+            foreach (var template in _snapshot.EquipmentTemplates)
+                template.Presentation = ResolveIcon(_snapshot.Icons, template.IconKey);
             _equipmentView = CollectionViewSource.GetDefaultView(_snapshot.EquipmentTemplates);
             EquipmentTemplateCombo.ItemsSource = _equipmentView;
+            QualityCombo.ItemsSource = _snapshot.EquipmentQualities;
+            QualityCombo.SelectedIndex = _snapshot.EquipmentQualities.Count > 0 ? 0 : -1;
             EquipmentLevelCombo.ItemsSource = _snapshot.EquipmentLevels;
             BlessingLevelCombo.ItemsSource = _snapshot.BlessingLevels;
             HeroQualityCombo.ItemsSource = _snapshot.HeroQualities;
             HeroCombo.ItemsSource = _snapshot.Heroes;
             BindInventory(_snapshot.Inventory);
             BindLord(_snapshot.Lord);
-            EquipmentTemplateCombo.SelectedIndex = _snapshot.EquipmentTemplates.Count > 0 ? 0 : -1;
             EquipmentLevelCombo.SelectedIndex = _snapshot.EquipmentLevels.Count > 0 ? 0 : -1;
             HeroCombo.SelectedIndex = _snapshot.Heroes.Count > 0 ? 0 : -1;
-            RefreshQualityOptions();
+            RefreshEquipmentTemplates();
             _loadingControls = false;
             await LoadEquipmentRulesAsync();
             return $"已读取当前游戏：{_snapshot.EquipmentTemplates.Count} 个装备模板，{_snapshot.Inventory.BagItems.Count} 组背包物品，{_snapshot.Heroes.Count} 名角色。";
@@ -68,6 +69,14 @@ public partial class MainWindow : Window
         var selectedBagItem = InventoryGrid.SelectedItem as InventoryItemEdit;
         if (_snapshot != null)
             _snapshot.Inventory = inventory;
+        foreach (var template in inventory.AvailableItems)
+            template.Presentation = ResolveIcon(inventory.Icons, template.IconKey);
+        foreach (var item in inventory.BagItems)
+            item.Presentation = ResolveIcon(inventory.Icons, item.IconKey);
+        foreach (var currency in inventory.Currencies)
+            currency.Presentation = ResolveIcon(inventory.Icons, currency.IconKey);
+        CurrencyItems.ItemsSource = inventory.Currencies;
+        CurrencyHint.Visibility = inventory.Currencies.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         _inventoryTemplateView = CollectionViewSource.GetDefaultView(inventory.AvailableItems);
         _inventoryView = CollectionViewSource.GetDefaultView(inventory.BagItems);
         InventoryTemplateCombo.ItemsSource = _inventoryTemplateView;
@@ -104,27 +113,41 @@ public partial class MainWindow : Window
 
     private void BindLord(LordEdit lord)
     {
+        var selectedJobId = (LordJobsGrid.SelectedItem as LordJobEdit)?.JobId;
         if (_snapshot != null)
             _snapshot.Lord = lord;
+        foreach (var job in lord.Jobs)
+        {
+            job.Presentation = ResolveIcon(lord.Icons, job.IconKey);
+            job.Portrait = ResolveIcon(lord.Icons, job.PortraitKey);
+        }
         LordLevelText.Text = lord.Level.ToString(CultureInfo.InvariantCulture);
         LordLevelRuleText.Text = $"合法等级读取自当前游戏 TLordLevel 表：1-{lord.MaximumLevel}。";
         LordJobsGrid.ItemsSource = lord.Jobs;
-        LordJobsGrid.SelectedIndex = lord.Jobs.Count > 0 ? 0 : -1;
+        LordJobsGrid.SelectedItem = lord.Jobs.FirstOrDefault(job => job.JobId == selectedJobId) ?? lord.Jobs.FirstOrDefault();
     }
 
     private void LordJobsGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (!_loadingControls && LordJobDetails.DataContext is LordJobEdit previous &&
+            !ReferenceEquals(previous, LordJobsGrid.SelectedItem) && LordJobsGrid.Items.Contains(previous) &&
+            HasValidationError(LordJobDetails))
+        {
+            LordJobsGrid.SelectedItem = previous;
+            SetStatus("请先将当前职业的魔偶等级改为整数。", false);
+            return;
+        }
         if (LordJobsGrid.SelectedItem is not LordJobEdit job)
         {
-            LordTalentsGrid.ItemsSource = null;
+            LordJobDetails.DataContext = null;
             LordTalentRuleText.Text = "请选择一个职业魔偶。";
             return;
         }
+        if (ReferenceEquals(LordJobDetails.DataContext, job))
+            return;
         SyncLordJobRule(job);
-        LordTalentsGrid.ItemsSource = job.TalentBonuses;
-        LordTalentRuleText.Text = $"{job.JobName}：魔偶 {job.Level} 级要求崇拜者至少 {job.RequiredLordLevel} 级；" +
-            $"力量总加成 {job.StrengthMinimum}-{job.StrengthMaximum}，敏捷总加成 {job.DexterityMinimum}-{job.DexterityMaximum}，" +
-            $"智力总加成 {job.IntelligenceMinimum}-{job.IntelligenceMaximum}，三项累计总和必须为 {job.TotalAttributePoints}。";
+        LordJobDetails.DataContext = job;
+        RefreshLordJobDetails(job);
     }
 
     private void SyncLordJobRule(LordJobEdit job)
@@ -152,28 +175,31 @@ public partial class MainWindow : Window
             if (job.IntelligenceMinimum == job.IntelligenceMaximum)
                 job.Intelligence = job.IntelligenceMinimum;
         }
-        foreach (var talent in job.TalentBonuses)
-        {
-            talent.MaximumLevel = rule.MaximumTalentBonusLevel;
-            if (talent.Level > talent.MaximumLevel)
-                talent.Level = talent.MaximumLevel;
-        }
     }
 
     private async void ApplyLordButton_Click(object sender, RoutedEventArgs e)
     {
         await RunAsync(async () =>
         {
-            CommitGrid(LordJobsGrid);
-            CommitGrid(LordTalentsGrid);
+            if (HasValidationError(LordJobDetails))
+                throw new InvalidOperationException("魔偶等级只能填写整数。");
             var lord = _snapshot?.Lord ?? throw new InvalidOperationException("请先连接并读取游戏数据。");
             var level = ParseInt(LordLevelText.Text, "崇拜者等级");
             if (level < 1 || level > lord.MaximumLevel)
                 throw new InvalidOperationException($"当前游戏表允许的崇拜者等级为 1-{lord.MaximumLevel}。");
             lord.Level = level;
             // 桌面端不强制六个职业一起合法；桥接只对实际修改的魔偶按最新游戏规则校验。
-            foreach (var job in lord.Jobs) SyncLordJobRule(job);
-            var response = await BridgeClient.SendAsync(new EditorRequest { Action = "updateLord", Lord = lord });
+            foreach (var job in lord.Jobs)
+            {
+                if (job.Level < 1 || job.Level > job.MaximumLevel)
+                    throw new InvalidOperationException($"“{job.JobName}”魔偶等级合法范围为 1-{job.MaximumLevel}。");
+                SyncLordJobRule(job);
+            }
+            var response = await BridgeClient.SendAsync(new EditorRequest
+            {
+                Action = "updateLord",
+                Lord = new LordEdit { Level = lord.Level, Jobs = lord.Jobs }
+            });
             EnsureSuccess(response);
             BindLord(response.Lord ?? throw new InvalidDataException("桥接没有返回更新后的崇拜者数据。"));
             return response.Message;
@@ -206,11 +232,13 @@ public partial class MainWindow : Window
         var templateKeyword = InventoryTemplateSearchText.Text.Trim();
         var bagKeyword = InventorySearchText.Text.Trim();
         _inventoryTemplateView.Filter = item => item is InventoryTemplate template && template.Type == type &&
+            !(template.Type == 1 && template.Id is 1 or 2 or 3) &&
             (string.IsNullOrWhiteSpace(templateKeyword) ||
              template.Name.Contains(templateKeyword, StringComparison.CurrentCultureIgnoreCase) ||
              template.Id.ToString(CultureInfo.InvariantCulture).Contains(templateKeyword, StringComparison.OrdinalIgnoreCase) ||
              template.LevelDescription.Contains(templateKeyword, StringComparison.CurrentCultureIgnoreCase));
         _inventoryView.Filter = item => item is InventoryItemEdit inventoryItem && inventoryItem.Type == type &&
+            !(inventoryItem.Type == 1 && inventoryItem.Id is 1 or 2 or 3) &&
             (string.IsNullOrWhiteSpace(bagKeyword) ||
              inventoryItem.Name.Contains(bagKeyword, StringComparison.CurrentCultureIgnoreCase) ||
              inventoryItem.Id.ToString(CultureInfo.InvariantCulture).Contains(bagKeyword, StringComparison.OrdinalIgnoreCase));
@@ -265,8 +293,7 @@ public partial class MainWindow : Window
     {
         await RunAsync(async () =>
         {
-            CommitGrid(InventoryGrid);
-            if (HasValidationError(InventoryGrid))
+            if (HasValidationError(InventoryItemEditor))
                 throw new InvalidOperationException("物品数量只能填写大于等于 0 的整数。");
             var item = InventoryGrid.SelectedItem as InventoryItemEdit
                 ?? throw new InvalidOperationException("请先选择要修改的背包物品。");
@@ -283,65 +310,114 @@ public partial class MainWindow : Window
         });
     }
 
-    private void EquipmentSearchText_TextChanged(object sender, TextChangedEventArgs e)
+    private async void EquipmentSearchText_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (_equipmentView == null)
+        if (_equipmentView == null || _loadingControls)
             return;
-        var keyword = EquipmentSearchText.Text.Trim();
-        // 使用 WPF 集合视图过滤，不复制装备集合，搜索时可以保留原始规则数据。
-        _equipmentView.Filter = item =>
-        {
-            if (item is not EquipmentTemplate equipment || string.IsNullOrWhiteSpace(keyword))
-                return true;
-            return equipment.Name.Contains(keyword, StringComparison.CurrentCultureIgnoreCase) ||
-                   equipment.Id.ToString(CultureInfo.InvariantCulture).Contains(keyword, StringComparison.OrdinalIgnoreCase);
-        };
-        _equipmentView.Refresh();
-        if (EquipmentTemplateCombo.SelectedItem == null && !_equipmentView.IsEmpty)
-            EquipmentTemplateCombo.SelectedIndex = 0;
+        RefreshEquipmentTemplates();
+        await LoadEquipmentRulesAsync();
     }
 
     private async void EquipmentSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_loadingControls)
             return;
-        if (sender == EquipmentTemplateCombo)
-        {
-            _loadingControls = true;
-            RefreshQualityOptions();
-            _loadingControls = false;
-        }
+        if (sender == QualityCombo || sender == EquipmentJobCombo || sender == EquipmentSetCombo)
+            RefreshEquipmentTemplates();
         await LoadEquipmentRulesAsync();
     }
 
-    private void RefreshQualityOptions()
+    private void RefreshEquipmentTemplates()
     {
-        if (_snapshot == null || EquipmentTemplateCombo.SelectedItem is not EquipmentTemplate template)
-        {
-            QualityCombo.ItemsSource = null;
+        if (_equipmentView == null)
             return;
-        }
-        var options = _snapshot.EquipmentQualities
-            .Where(option => template.AllowedQualities.Contains(option.Value))
-            .ToList();
-        QualityCombo.ItemsSource = options;
-        if (options.Count > 0)
+        var wasLoading = _loadingControls;
+        _loadingControls = true;
+        try
         {
-            var baseIndex = options.FindIndex(option => option.Value == template.BaseQuality);
-            QualityCombo.SelectedIndex = baseIndex >= 0 ? baseIndex : 0;
+            var keyword = EquipmentSearchText.Text.Trim();
+            var quality = (QualityCombo.SelectedItem as RuleOption)?.Value;
+            var qualityTemplates = _snapshot?.EquipmentTemplates
+                .Where(item => quality.HasValue && item.AllowedQualities.Contains(quality.Value)).ToList()
+                ?? new List<EquipmentTemplate>();
+            var hasSets = qualityTemplates.Any(item => item.SetId > 0);
+            EquipmentSetFilters.Visibility = hasSets ? Visibility.Visible : Visibility.Collapsed;
+            var selectedJob = (EquipmentJobCombo.SelectedItem as RuleOption)?.Value ?? -1;
+            var selectedSet = (EquipmentSetCombo.SelectedItem as RuleOption)?.Value ?? -1;
+            var jobs = qualityTemplates.Where(item => item.SetId > 0)
+                .GroupBy(item => item.JobId).OrderBy(group => group.Key)
+                .Select(group => new RuleOption { Value = group.Key, Name = group.First().JobName })
+                .Prepend(new RuleOption { Value = -1, Name = "全部职业" }).ToList();
+            EquipmentJobCombo.ItemsSource = jobs;
+            EquipmentJobCombo.SelectedItem = jobs.FirstOrDefault(item => item.Value == selectedJob) ?? jobs[0];
+            selectedJob = ((RuleOption)EquipmentJobCombo.SelectedItem).Value;
+            var sets = qualityTemplates.Where(item => item.SetId > 0 && (selectedJob == -1 || item.JobId == selectedJob))
+                .GroupBy(item => item.SetId).OrderBy(group => group.Key)
+                .Select(group => new RuleOption { Value = group.Key, Name = group.First().SetName })
+                .Prepend(new RuleOption { Value = -1, Name = "全部套装类型" }).ToList();
+            EquipmentSetCombo.ItemsSource = sets;
+            EquipmentSetCombo.SelectedItem = sets.FirstOrDefault(item => item.Value == selectedSet) ?? sets[0];
+            selectedSet = ((RuleOption)EquipmentSetCombo.SelectedItem).Value;
+            _equipmentView.Filter = item => item is EquipmentTemplate equipment &&
+                quality.HasValue && equipment.AllowedQualities.Contains(quality.Value) &&
+                (!hasSets || ((selectedJob == -1 || equipment.JobId == selectedJob) &&
+                              (selectedSet == -1 || equipment.SetId == selectedSet))) &&
+                (string.IsNullOrWhiteSpace(keyword) ||
+                 equipment.Name.Contains(keyword, StringComparison.CurrentCultureIgnoreCase) ||
+                 equipment.Id.ToString(CultureInfo.InvariantCulture).Contains(keyword, StringComparison.OrdinalIgnoreCase));
+            _equipmentView.Refresh();
+            if (EquipmentTemplateCombo.SelectedItem != null && !_equipmentView.Contains(EquipmentTemplateCombo.SelectedItem))
+                EquipmentTemplateCombo.SelectedItem = null;
+            if (EquipmentTemplateCombo.SelectedItem == null && !_equipmentView.IsEmpty)
+                EquipmentTemplateCombo.SelectedIndex = 0;
+            if (_equipmentView.IsEmpty)
+            {
+                ++_rulesRequestVersion;
+                ClearEquipmentRules("当前品质、分类及搜索条件没有可用装备。");
+            }
         }
+        finally
+        {
+            _loadingControls = wasLoading;
+        }
+    }
+
+    private void ClearEquipmentRules(string message)
+    {
+        _equipmentRules = null;
+        _affixes.Clear();
+        AffixQualityCombo.ItemsSource = null;
+        AllowedAffixCombo.ItemsSource = null;
+        EquipmentForgeLevelCombo.ItemsSource = null;
+        EquipmentSocketCombo.ItemsSource = null;
+        EquipmentForgeLevelCombo.IsEnabled = false;
+        EquipmentSocketCombo.IsEnabled = false;
+        GenerateEquipmentButton.IsEnabled = false;
+        SocketRuleText.Text = "";
+        AffixRuleText.Text = message;
     }
 
     private async Task LoadEquipmentRulesAsync()
     {
+        var requestVersion = ++_rulesRequestVersion;
+        _equipmentRules = null;
+        GenerateEquipmentButton.IsEnabled = false;
+        EquipmentForgeLevelCombo.IsEnabled = false;
+        EquipmentSocketCombo.IsEnabled = false;
+        _affixes.Clear();
+        AffixQualityCombo.ItemsSource = null;
+        AllowedAffixCombo.ItemsSource = null;
         if (EquipmentTemplateCombo.SelectedItem is not EquipmentTemplate template ||
             QualityCombo.SelectedItem is not RuleOption quality ||
             EquipmentLevelCombo.SelectedItem is not int level)
+        {
+            ClearEquipmentRules("当前筛选没有可用装备，或尚未选择装备等级。");
             return;
+        }
 
         // 连续切换下拉框时只接受最后一次响应，避免较慢的旧响应覆盖当前选择。
-        var requestVersion = ++_rulesRequestVersion;
         AffixRuleText.Text = "正在读取当前游戏的词条池和数量限制……";
+        SocketRuleText.Text = "正在读取符文孔规则……";
         try
         {
             var response = await BridgeClient.SendAsync(new EditorRequest
@@ -359,6 +435,17 @@ public partial class MainWindow : Window
             EquipmentForgeLevelCombo.SelectedItem = _equipmentRules.AllowedForgeLevels.Contains(previousForgeLevel)
                 ? previousForgeLevel
                 : _equipmentRules.AllowedForgeLevels.FirstOrDefault();
+            EquipmentForgeLevelCombo.IsEnabled = true;
+            var previousSocketCount = (EquipmentSocketCombo.SelectedItem as RuleOption)?.Value ?? -1;
+            var sockets = _equipmentRules.AllowedSocketCounts
+                .Select(count => new RuleOption { Value = count, Name = $"{count}孔" })
+                .Prepend(new RuleOption { Value = -1, Name = "随机" }).ToList();
+            EquipmentSocketCombo.ItemsSource = sockets;
+            EquipmentSocketCombo.SelectedItem = sockets.FirstOrDefault(item => item.Value == previousSocketCount) ?? sockets[0];
+            EquipmentSocketCombo.IsEnabled = _equipmentRules.AllowedSocketCounts.Count > 0;
+            SocketRuleText.Text = _equipmentRules.AllowedSocketCounts.Count == 0
+                ? "桥接未提供符文孔规则，请更新桥接 DLL。当前仅保留原生随机。"
+                : $"开孔等级 {_equipmentRules.SocketLevelRequirement}，可选 0-{_equipmentRules.AllowedSocketCounts.Max()} 孔；默认原生随机。";
             var affixCategories = _equipmentRules.AffixQualityLimits
                 .OrderBy(pair => pair.Key)
                 .Select(pair => new AffixCategoryOption
@@ -378,24 +465,19 @@ public partial class MainWindow : Window
                 editableAffix.Level = _equipmentRules.MaximumAffixLevel;
                 _affixes.Add(editableAffix);
             }
-            ResizeAffixColumnsToContent();
             var qualityLimits = string.Join("，", _equipmentRules.AffixQualityLimits
                 .OrderBy(pair => pair.Key)
                 .Select(pair => $"{(_equipmentRules.AffixQualityNames.TryGetValue(pair.Key, out var name) ? name : $"档位 {pair.Key}")}最多 {pair.Value} 条"));
             var maximumForgeLevel = _equipmentRules.AllowedForgeLevels.Max();
             AffixRuleText.Text = $"游戏规则：锻造等级 0-{maximumForgeLevel}；总计最多 {_equipmentRules.MaximumAffixCount} 条；{qualityLimits}；词条等级 1-{_equipmentRules.MaximumAffixLevel}；合法候选 {_equipmentRules.AllowedAffixes.Count} 条；数值范围随词条等级联动但仅供参考，不限制输入，留空时由游戏随机。";
+            GenerateEquipmentButton.IsEnabled = true;
             SetStatus("已根据当前装备、品级和等级刷新游戏规则。", true);
         }
         catch (Exception exception)
         {
             if (requestVersion != _rulesRequestVersion)
                 return;
-            _equipmentRules = null;
-            _affixes.Clear();
-            AffixQualityCombo.ItemsSource = null;
-            AllowedAffixCombo.ItemsSource = null;
-            EquipmentForgeLevelCombo.ItemsSource = null;
-            AffixRuleText.Text = $"无法读取规则：{exception.Message}";
+            ClearEquipmentRules($"无法读取规则：{exception.Message}");
             SetStatus($"读取装备规则失败：{exception.Message}", false);
         }
     }
@@ -463,41 +545,7 @@ public partial class MainWindow : Window
             // 有原生范围时默认最大值；特殊随机等无范围词条保持空值并交给游戏生成。
             Value = defaultRange?.Maximum
         });
-        ResizeAffixColumnsToContent();
         SetStatus($"已添加词条 {option.Id}，提交前仍会由游戏规则复核。", true);
-    }
-
-    private void ResizeAffixColumnsToContent()
-    {
-        // 等待绑定文本生成单元格后再重置为 Auto，强制 WPF 使用最新内容重新测量列宽。
-        Dispatcher.BeginInvoke(() =>
-        {
-            AffixesGrid.UpdateLayout();
-            foreach (var column in AffixesGrid.Columns)
-            {
-                column.Width = new DataGridLength(column.ActualWidth, DataGridLengthUnitType.Pixel);
-                column.Width = DataGridLength.Auto;
-            }
-            AffixesGrid.UpdateLayout();
-        }, DispatcherPriority.Loaded);
-    }
-
-    private void ResizeTalentColumnsToContent()
-    {
-        // 分组和虚拟化会让模板列首次只按空单元格测量；内容生成后重新计算实际宽度。
-        Dispatcher.BeginInvoke(() =>
-        {
-            TalentsGrid.UpdateLayout();
-            foreach (var column in TalentsGrid.Columns)
-            {
-                column.Width = new DataGridLength(column.ActualWidth, DataGridLengthUnitType.Pixel);
-                column.Width = column is DataGridTemplateColumn &&
-                    column.Header?.ToString()?.StartsWith("技能 / 天赋", StringComparison.Ordinal) == true
-                    ? new DataGridLength(1, DataGridLengthUnitType.Star)
-                    : DataGridLength.Auto;
-            }
-            TalentsGrid.UpdateLayout();
-        }, DispatcherPriority.Loaded);
     }
 
     private void RemoveAffixButton_Click(object sender, RoutedEventArgs e)
@@ -528,6 +576,11 @@ public partial class MainWindow : Window
                 ? selectedForgeLevel : throw new InvalidOperationException("请选择合法锻造等级。");
             if (_equipmentRules == null)
                 throw new InvalidOperationException("尚未读取当前组合的游戏规则。");
+            var socketOption = EquipmentSocketCombo.SelectedItem as RuleOption
+                ?? throw new InvalidOperationException("请选择符文孔数量或原生随机。");
+            int? socketCount = socketOption.Value == -1 ? null : socketOption.Value;
+            if (socketCount.HasValue && !_equipmentRules.AllowedSocketCounts.Contains(socketCount.Value))
+                throw new InvalidOperationException("符文孔数量不适用于当前装备品质和等级。");
             // UI 先给出即时反馈；桥接层收到请求后仍会按最新游戏规则再次验证。
             foreach (var affix in _affixes)
             {
@@ -543,6 +596,7 @@ public partial class MainWindow : Window
                     Quality = quality.Value,
                     Level = level,
                     ForgeLevel = forgeLevel,
+                    SocketCount = socketCount,
                     Affixes = _affixes.Select(CloneAffix).ToList()
                 }
             });
@@ -554,7 +608,10 @@ public partial class MainWindow : Window
     private void HeroCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (HeroCombo.SelectedItem is not HeroEdit hero)
+        {
+            BindTalentTree(null);
             return;
+        }
         HeroNameText.Text = hero.Name;
         HeroLevelText.Text = hero.Level.ToString(CultureInfo.InvariantCulture);
         StrengthText.Text = hero.Strength.ToString(CultureInfo.InvariantCulture);
@@ -565,11 +622,7 @@ public partial class MainWindow : Window
         HeroQualityCombo.SelectedItem = _snapshot?.HeroQualities.FirstOrDefault(item => item.Value == hero.Quality);
         GrowthGrid.ItemsSource = hero.GrowthAttributes;
         PrepareTalentSkillOptions(hero);
-        var talentView = CollectionViewSource.GetDefaultView(hero.TalentSlots);
-        talentView.GroupDescriptions.Clear();
-        talentView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(TalentSlotEdit.Category)));
-        TalentsGrid.ItemsSource = talentView;
-        ResizeTalentColumnsToContent();
+        BindTalentTree(hero);
         var growthTotal = hero.GrowthAttributes.Sum(item => item.Value);
         GrowthRuleText.Text = $"可直接编辑且不消耗血肉结晶；单项范围与总成长读取自当前职业、品级的游戏规则。当前总和 {growthTotal:0.###}。";
         ExtraTalentRuleText.Text = $"异化技能 {hero.AlienSkillCount}/{hero.MaximumAlienSkills}，启迪天赋 {hero.InspiredTalentCount}/{hero.MaximumInspiredTalents}；现有项目可直接修改技能或天赋及其等级。";
@@ -609,31 +662,19 @@ public partial class MainWindow : Window
         });
     }
 
-    private void SkillOption_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_refreshingTalentSkillOptions)
-            return;
-        if (sender is not ComboBox combo || combo.DataContext is not TalentSlotEdit slot || combo.SelectedItem is not SkillOption option)
-            return;
-
-        // ComboBox 首次创建或被虚拟化回收时也会触发 SelectionChanged；这些不是用户操作。
-        if (e.RemovedItems.Count == 0 || (!combo.IsKeyboardFocusWithin && !combo.IsDropDownOpen))
-            return;
-
-        slot.TalentId = option.TalentId;
-        slot.SkillId = option.SkillId;
-        slot.Name = option.Name;
-        // 不同技能的上限可能不同，切换技能时同步收紧当前编辑值。
-        slot.MaximumLevel = option.MaximumLevel;
-        if (slot.Level > slot.MaximumLevel)
-            slot.Level = slot.MaximumLevel;
-        if (HeroCombo.SelectedItem is HeroEdit hero && slot.Category == "天赋技能")
-            RefreshTalentSkillOptions(hero);
-        SetStatus($"位置 {slot.SlotId} 已选择“{option.Name}”，合法等级上限 {option.MaximumLevel}。", true);
-    }
-
     private void PrepareTalentSkillOptions(HeroEdit hero)
     {
+        foreach (var slot in hero.TalentSlots)
+        foreach (var option in slot.SkillOptions)
+        {
+            option.Presentation = _snapshot?.TalentDefinitions.GetValueOrDefault(option.TalentId)
+                ?? new TalentDefinition
+                {
+                    Description = "桥接未提供图鉴说明，请更新桥接 DLL 并重启游戏。",
+                    IconWarning = "桥接未提供图标。"
+                };
+            option.Presentation.LoadIcon();
+        }
         // 为每个角色保留完整候选池，切换角色后仍可恢复之前被占用技能隐藏的选项。
         if (!_talentSkillOptionCatalogs.ContainsKey(hero))
         {
@@ -653,24 +694,16 @@ public partial class MainWindow : Window
             .Where(item => item.Category == "天赋技能")
             .Select(item => item.SkillId)
             .ToHashSet();
-        _refreshingTalentSkillOptions = true;
-        try
+        foreach (var slot in hero.TalentSlots)
         {
-            foreach (var slot in hero.TalentSlots)
-            {
-                if (slot.Category != "天赋技能" ||
-                    !catalogs.TryGetValue(slot.SlotId, out var catalog))
-                    continue;
-                // 保留当前项，但不允许重新选择已替换的非候选技能或其他槽位占用的技能。
-                slot.SkillOptions = catalog
-                    .Where(option => option.TalentId == slot.TalentId ||
-                        (!option.IsCurrentOnly && !selectedSkillIds.Contains(option.SkillId)))
-                    .ToList();
-            }
-        }
-        finally
-        {
-            _refreshingTalentSkillOptions = false;
+            if (slot.Category != "天赋技能" ||
+                !catalogs.TryGetValue(slot.SlotId, out var catalog))
+                continue;
+            // 保留当前项，但不允许重新选择已替换的非候选技能或其他槽位占用的技能。
+            slot.SkillOptions = catalog
+                .Where(option => option.TalentId == slot.TalentId ||
+                    (!option.IsCurrentOnly && !selectedSkillIds.Contains(option.SkillId)))
+                .ToList();
         }
     }
 
@@ -679,7 +712,8 @@ public partial class MainWindow : Window
         await RunAsync(async () =>
         {
             CommitGrid(GrowthGrid);
-            CommitGrid(TalentsGrid);
+            if (HasValidationError(TalentDetails))
+                throw new InvalidOperationException("技能等级只能填写整数。");
             var hero = HeroCombo.SelectedItem as HeroEdit
                 ?? throw new InvalidOperationException("请选择角色。");
             var level = ParseInt(HeroLevelText.Text, "角色等级");
@@ -733,6 +767,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            _loadingControls = false;
             RefreshButton.IsEnabled = true;
             WorkspaceTabs.IsEnabled = true;
             ActivityProgress.Visibility = Visibility.Collapsed;
