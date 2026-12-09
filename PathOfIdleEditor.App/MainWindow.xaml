@@ -354,6 +354,7 @@
                       <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
                           <ComboBox DisplayMemberPath="DisplayName" Margin="0" Padding="2" ToolTip="{Binding DisplayName}"
+                                    IsEnabled="{Binding HasReplacementCandidates}"
                                     Loaded="AffixReplacement_DropDownOpened"
                                     DropDownOpened="AffixReplacement_DropDownOpened" SelectionChanged="AffixReplacement_SelectionChanged" />
                         </DataTemplate>
@@ -374,10 +375,10 @@
                     </DataGridTemplateColumn>
                     <DataGridTextColumn Header="数值范围" Binding="{Binding ValueRange}" IsReadOnly="True" CellStyle="{StaticResource AffixReadOnlyCell}" Width="125" MinWidth="125" />
                     <DataGridTextColumn Header="ID" Binding="{Binding Id}" IsReadOnly="True" CellStyle="{StaticResource AffixReadOnlyCell}" Width="60" MinWidth="60" />
-                    <DataGridTemplateColumn Width="40" MinWidth="40">
+                    <DataGridTemplateColumn Width="56" MinWidth="56">
                       <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
-                          <Button Content="×" Padding="3,0" Margin="0" ToolTip="删除此词条"
+                          <Button Content="删除" Padding="3,0" Margin="0" ToolTip="删除此词条"
                                   Click="RemoveAffixButton_Click" Style="{StaticResource DangerButton}" />
                         </DataTemplate>
                       </DataGridTemplateColumn.CellTemplate>

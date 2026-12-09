@@ -315,6 +315,19 @@ public sealed class AffixEdit : INotifyPropertyChanged
             Value = parsed;
         }
     }
+    private bool _hasReplacementCandidates = true;
+    // 当前行是否还有可替换的其他词条；没有时禁用替换下拉框。
+    [JsonIgnore]
+    public bool HasReplacementCandidates
+    {
+        get => _hasReplacementCandidates;
+        set
+        {
+            if (_hasReplacementCandidates == value) return;
+            _hasReplacementCandidates = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasReplacementCandidates)));
+        }
+    }
     public List<AffixValueRange> ValueRanges { get; set; } = new();
     public string ValueRange
     {

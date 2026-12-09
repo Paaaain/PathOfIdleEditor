@@ -500,9 +500,11 @@ public partial class MainWindow : Window
             _affixes.Clear();
             foreach (var affix in _equipmentRules.GeneratedAffixes)
             {
-                // 自动生成的初始词条也默认使用当前装备规则允许的最高等级及该等级的最大数值。
+                // 初始词条统一使用最高等级，数值默认取该等级最大值；无范围的特殊词条保持原生随机。
                 var editableAffix = CloneAffix(affix);
                 editableAffix.Level = _equipmentRules.MaximumAffixLevel;
+                editableAffix.Value = editableAffix.ValueRanges
+                    .FirstOrDefault(item => item.Level == editableAffix.Level)?.Maximum;
                 _affixes.Add(editableAffix);
             }
             RefreshAffixActions();
@@ -548,6 +550,9 @@ public partial class MainWindow : Window
             button.Visibility = button.DataContext is CollectionViewGroup group &&
                 GetAvailableAffixes(qualityName: group.Name?.ToString()).Count > 0
                 ? Visibility.Visible : Visibility.Collapsed;
+        // 没有其他候选时禁用替换下拉框，避免打开一个只含当前项的下拉。
+        foreach (var affix in _affixes)
+            affix.HasReplacementCandidates = GetAvailableAffixes(affix).Any(option => option.Id != affix.Id);
     }
 
     private void AffixAddButton_Loaded(object sender, RoutedEventArgs e)
