@@ -8,6 +8,7 @@
     <AssemblyName>PathOfIdleEditor</AssemblyName>
     <RootNamespace>PathOfIdleEditor.App</RootNamespace>
     <ApplicationIcon>Assets\Game.ico</ApplicationIcon>
+    <Version>1.0.1</Version>
   </PropertyGroup>
 
   <ItemGroup>
