@@ -5,6 +5,9 @@ namespace PathOfIdleEditor;
 
 internal static class GameEditorService
 {
+    // 制作装备的等级上限；游戏表中高于该等级的档位不提供给编辑器。
+    private const int EquipmentCraftLevelCap = 100;
+
     internal static EditorSnapshot GetSnapshot()
     {
         var lord = GetLord();
@@ -18,7 +21,8 @@ internal static class GameEditorService
 
         var levelTable = TEquipLevel.create();
         foreach (var pair in levelTable)
-            snapshot.EquipmentLevels.Add(pair.Key);
+            if (pair.Key <= EquipmentCraftLevelCap)
+                snapshot.EquipmentLevels.Add(pair.Key);
         snapshot.EquipmentLevels.Sort();
 
         // 0 表示未赐福，其余合法等级完全来自当前游戏的赐福等级表。
@@ -1362,6 +1366,8 @@ internal static class GameEditorService
             throw new InvalidOperationException($"“{template.name}”不支持品级“{qualityTable[edit.Quality].name}”。");
         if (!TEquipLevel.create().ContainsKey(edit.Level))
             throw new InvalidOperationException($"装备等级 {edit.Level} 不存在于当前游戏规则表中。");
+        if (edit.Level > EquipmentCraftLevelCap)
+            throw new InvalidOperationException($"装备等级 {edit.Level} 超过制作上限 {EquipmentCraftLevelCap}。");
         return template;
     }
 

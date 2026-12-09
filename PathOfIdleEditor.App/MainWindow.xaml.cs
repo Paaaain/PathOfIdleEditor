@@ -25,7 +25,6 @@ public partial class MainWindow : Window
     private bool _loadingControls;
     private int _rulesRequestVersion;
     private bool _updatingAffixChoices;
-    private bool _updatingAffixValues;
     private bool _isBusy;
 
     public MainWindow()
@@ -501,10 +500,9 @@ public partial class MainWindow : Window
             _affixes.Clear();
             foreach (var affix in _equipmentRules.GeneratedAffixes)
             {
-                // 自动生成的初始词条也默认使用当前装备规则允许的最高等级。
+                // 自动生成的初始词条也默认使用当前装备规则允许的最高等级及该等级的最大数值。
                 var editableAffix = CloneAffix(affix);
                 editableAffix.Level = _equipmentRules.MaximumAffixLevel;
-                editableAffix.Value = null;
                 _affixes.Add(editableAffix);
             }
             RefreshAffixActions();
@@ -512,7 +510,7 @@ public partial class MainWindow : Window
                 .OrderBy(pair => pair.Key)
                 .Select(pair => $"{(_equipmentRules.AffixQualityNames.TryGetValue(pair.Key, out var name) ? name : $"档位 {pair.Key}")}最多 {pair.Value} 条"));
             var maximumForgeLevel = _equipmentRules.AllowedForgeLevels.Max();
-            AffixRuleText.Text = $"游戏规则：锻造等级 0-{maximumForgeLevel}；总计最多 {_equipmentRules.MaximumAffixCount} 条；{qualityLimits}；词条等级 {_equipmentRules.MaximumAffixLevel}（只读）；合法候选 {_equipmentRules.AllowedAffixes.Count} 条；有范围的数值可下拉选择最小值至最大值或随机，特殊词条仅使用原生随机。";
+            AffixRuleText.Text = $"游戏规则：锻造等级 0-{maximumForgeLevel}；总计最多 {_equipmentRules.MaximumAffixCount} 条；{qualityLimits}；词条等级 {_equipmentRules.MaximumAffixLevel}（只读）；合法候选 {_equipmentRules.AllowedAffixes.Count} 条；有范围的数值需输入该等级范围内的整数、默认取最大值、留空则由游戏随机，特殊词条仅使用原生随机。";
             GenerateEquipmentButton.IsEnabled = true;
             SetStatus("已根据当前装备、品级和等级刷新游戏规则。", true);
         }
@@ -612,56 +610,19 @@ public partial class MainWindow : Window
 
     private void AffixValue_DataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (sender is not ComboBox { DataContext: AffixEdit affix } combo)
+        if (sender is not TextBox { DataContext: AffixEdit affix } textBox)
             return;
-        _updatingAffixValues = true;
-        try
+        var range = affix.ValueRanges.FirstOrDefault(item => item.Level == affix.Level);
+        if (range == null)
         {
-            var range = affix.ValueRanges.FirstOrDefault(item => item.Level == affix.Level);
-            var options = range == null ? new AffixValueOptions() : new AffixValueOptions(range.Minimum, range.Maximum);
-            if (!options.Contains(new AffixValueOption(affix.Value)))
-            {
-                affix.Value = null;
-                SetStatus($"“{affix.DisplayName}”原数值不在当前游戏范围内，已改为原生随机。", false);
-            }
-            combo.SelectedIndex = -1;
-            combo.ItemsSource = options;
-            combo.SelectedIndex = options.IndexOf(new AffixValueOption(affix.Value));
-            combo.IsEnabled = range != null;
-            combo.ToolTip = range == null
-                ? "该词条没有可用的数值范围，使用游戏原生随机。"
-                : $"可选 {range.Minimum}-{range.Maximum}，或选择“随机”。";
-        }
-        catch (ArgumentOutOfRangeException exception)
-        {
-            combo.ItemsSource = null;
-            combo.IsEnabled = false;
-            GenerateEquipmentButton.IsEnabled = false;
-            SetStatus($"无法加载“{affix.DisplayName}”的数值选择：{exception.Message}", false);
-        }
-        finally
-        {
-            _updatingAffixValues = false;
-        }
-    }
-
-    private void AffixValue_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_updatingAffixValues ||
-            sender is not ComboBox { DataContext: AffixEdit affix, SelectedItem: AffixValueOption option } ||
-            !_affixes.Contains(affix))
+            // 特殊随机词条没有可编辑的数值端点，必须留空使用游戏原生随机。
+            affix.Value = null;
+            textBox.IsEnabled = false;
+            textBox.ToolTip = "该词条没有可用的数值范围，使用游戏原生随机。";
             return;
-        if (option.Value is int value)
-        {
-            var range = affix.ValueRanges.FirstOrDefault(item => item.Level == affix.Level);
-            if (range == null || value < range.Minimum || value > range.Maximum)
-            {
-                SetStatus("该数值不在当前词条的游戏范围内，请重新选择。", false);
-                AffixValue_DataContextChanged(sender, new DependencyPropertyChangedEventArgs());
-                return;
-            }
         }
-        affix.Value = option.Value;
+        textBox.IsEnabled = true;
+        textBox.ToolTip = $"需在 {range.Minimum}-{range.Maximum} 之间，默认取最大值，留空则由游戏随机。";
     }
 
     private static AffixEdit CreateAffix(AffixOption option, int level) => new()
@@ -674,8 +635,7 @@ public partial class MainWindow : Window
         {
             Level = range.Level, Minimum = range.Minimum, Maximum = range.Maximum
         }).ToList(),
-        Level = level,
-        Value = null
+        Level = level
     };
 
     private void AddAffixButton_Click(object sender, RoutedEventArgs e)
@@ -741,16 +701,8 @@ public partial class MainWindow : Window
                 throw new InvalidOperationException("符文孔数量不适用于当前装备品质和等级。");
             // UI 先给出即时反馈；桥接层收到请求后仍会按最新游戏规则再次验证。
             foreach (var affix in _affixes)
-            {
                 if (affix.Level < 1 || affix.Level > _equipmentRules.MaximumAffixLevel)
                     throw new InvalidOperationException($"词条 {affix.Id} 的合法等级为 1-{_equipmentRules.MaximumAffixLevel}。");
-                if (affix.Value is int value)
-                {
-                    var range = affix.ValueRanges.FirstOrDefault(item => item.Level == affix.Level);
-                    if (range == null || value < range.Minimum || value > range.Maximum)
-                        throw new InvalidOperationException($"“{affix.DisplayName}”的数值不在游戏范围内，请通过下拉框重新选择或使用随机。");
-                }
-            }
             var response = await BridgeClient.SendAsync(new EditorRequest
             {
                 Action = "generateEquipment",

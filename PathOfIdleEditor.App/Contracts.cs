@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -289,6 +290,29 @@ public sealed class AffixEdit : INotifyPropertyChanged
             if (_value == value) return;
             _value = value;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Value)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ValueText)));
+        }
+    }
+    // 数值输入框绑定此属性：留空表示 null（由游戏原生随机），其余必须为当前等级范围内的整数。
+    [JsonIgnore]
+    public string ValueText
+    {
+        get => _value?.ToString(CultureInfo.InvariantCulture) ?? "";
+        set
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                Value = null;
+                return;
+            }
+            if (!int.TryParse(value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+                throw new FormatException("请输入整数，或留空由游戏随机。");
+            var range = ValueRanges.FirstOrDefault(item => item.Level == Level);
+            if (range == null)
+                throw new InvalidOperationException("该词条没有可用的数值范围，使用游戏原生随机。");
+            if (parsed < range.Minimum || parsed > range.Maximum)
+                throw new ArgumentException($"数值需在 {range.Minimum}-{range.Maximum} 之间。");
+            Value = parsed;
         }
     }
     public List<AffixValueRange> ValueRanges { get; set; } = new();

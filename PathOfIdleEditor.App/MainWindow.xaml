@@ -364,13 +364,11 @@
                     <DataGridTemplateColumn Header="数值" CellStyle="{StaticResource AffixChoiceCell}" Width="100" MinWidth="100">
                       <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
-                          <ComboBox DisplayMemberPath="Display" Margin="0" Padding="2" IsEditable="False" IsTextSearchEnabled="False"
-                                    ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True"
-                                    VirtualizingPanel.VirtualizationMode="Recycling"
-                                    DataContextChanged="AffixValue_DataContextChanged"
-                                    SelectionChanged="AffixValue_SelectionChanged">
-                            <ComboBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ComboBox.ItemsPanel>
-                          </ComboBox>
+                          <TextBox Margin="0" Padding="2" DataContextChanged="AffixValue_DataContextChanged">
+                            <TextBox.Text>
+                              <Binding Path="ValueText" UpdateSourceTrigger="PropertyChanged" ValidatesOnExceptions="True" />
+                            </TextBox.Text>
+                          </TextBox>
                         </DataTemplate>
                       </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
