@@ -39,6 +39,44 @@ public partial class MainWindow : Window
             if (_isBusy)
                 e.Handled = true;
         };
+        AffixesGrid.SizeChanged += (_, _) => ResizeAffixColumns();
+        ResizeAffixColumns();
+    }
+
+    // DataGrid 在初次布局时会忽略 XAML 里的像素列宽，因此按窗口可用宽度显式分配列宽。
+    private static readonly (double Ratio, double Minimum)[] AffixColumnLayout =
+    {
+        (3.0, 120),  // 词条（点击替换）
+        (0.8, 44),   // 类别
+        (0.8, 44),   // 等级
+        (1.0, 66),   // 数值
+        (2.2, 100),  // 数值范围
+        (0.7, 40)    // ID
+    };
+
+    private void ResizeAffixColumns()
+    {
+        var columns = AffixesGrid.Columns;
+        if (columns.Count != AffixColumnLayout.Length + 1)
+            return;
+        const double deleteColumnWidth = 76;
+        var available = AffixesGrid.ActualWidth - deleteColumnWidth;
+        if (available <= 0)
+            return;
+        var totalRatio = AffixColumnLayout.Sum(item => item.Ratio);
+        var totalMinimum = AffixColumnLayout.Sum(item => item.Minimum);
+        // 先保证各列最小宽度，剩余空间按比例分配；空间不足时整体等比压缩，避免出现横向滚动。
+        var compress = available < totalMinimum ? available / totalMinimum : 1;
+        var extra = Math.Max(0, available - totalMinimum * compress);
+        for (var index = 0; index < AffixColumnLayout.Length; index++)
+        {
+            var (ratio, minimum) = AffixColumnLayout[index];
+            var baseWidth = minimum * compress;
+            var width = baseWidth + extra * ratio / totalRatio;
+            columns[index].MinWidth = Math.Floor(baseWidth);
+            columns[index].Width = new DataGridLength(width, DataGridLengthUnitType.Pixel);
+        }
+        columns[AffixColumnLayout.Length].Width = new DataGridLength(deleteColumnWidth, DataGridLengthUnitType.Pixel);
     }
 
     private async void RefreshButton_Click(object sender, RoutedEventArgs e)
