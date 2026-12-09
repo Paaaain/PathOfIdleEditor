@@ -349,7 +349,7 @@
                     </GroupStyle>
                   </DataGrid.GroupStyle>
                   <DataGrid.Columns>
-                    <DataGridTemplateColumn Header="词条（点击替换）" Width="*" MinWidth="190">
+                    <DataGridTemplateColumn Header="词条（点击替换）" Width="3*" MinWidth="120">
                       <DataGridTemplateColumn.CellStyle><StaticResource ResourceKey="AffixChoiceCell" /></DataGridTemplateColumn.CellStyle>
                       <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
@@ -360,9 +360,9 @@
                         </DataTemplate>
                       </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTextColumn Header="类别" Binding="{Binding QualityName}" IsReadOnly="True" CellStyle="{StaticResource AffixReadOnlyCell}" Width="65" MinWidth="65" />
-                    <DataGridTextColumn Header="等级" Binding="{Binding Level}" IsReadOnly="True" CellStyle="{StaticResource AffixReadOnlyCell}" Width="60" MinWidth="60" />
-                    <DataGridTemplateColumn Header="数值" CellStyle="{StaticResource AffixChoiceCell}" Width="100" MinWidth="100">
+                    <DataGridTextColumn Header="类别" Binding="{Binding QualityName}" IsReadOnly="True" CellStyle="{StaticResource AffixReadOnlyCell}" Width="0.8*" MinWidth="44" />
+                    <DataGridTextColumn Header="等级" Binding="{Binding Level}" IsReadOnly="True" CellStyle="{StaticResource AffixReadOnlyCell}" Width="0.8*" MinWidth="44" />
+                    <DataGridTemplateColumn Header="数值" CellStyle="{StaticResource AffixChoiceCell}" Width="1.1*" MinWidth="68">
                       <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
                           <TextBox Margin="0" Padding="2" DataContextChanged="AffixValue_DataContextChanged">
@@ -373,12 +373,20 @@
                         </DataTemplate>
                       </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTextColumn Header="数值范围" Binding="{Binding ValueRange}" IsReadOnly="True" CellStyle="{StaticResource AffixReadOnlyCell}" Width="125" MinWidth="125" />
-                    <DataGridTextColumn Header="ID" Binding="{Binding Id}" IsReadOnly="True" CellStyle="{StaticResource AffixReadOnlyCell}" Width="60" MinWidth="60" />
-                    <DataGridTemplateColumn Width="56" MinWidth="56">
+                    <DataGridTextColumn Header="数值范围" Binding="{Binding ValueRange}" IsReadOnly="True" CellStyle="{StaticResource AffixReadOnlyCell}" Width="2.2*" MinWidth="92" />
+                    <DataGridTextColumn Header="ID" Binding="{Binding Id}" IsReadOnly="True" CellStyle="{StaticResource AffixReadOnlyCell}" Width="0.7*" MinWidth="42" />
+                    <DataGridTemplateColumn Width="0.9*" MinWidth="58">
+                      <DataGridTemplateColumn.CellStyle>
+                        <Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+                          <Setter Property="Padding" Value="2,0" />
+                        </Style>
+                      </DataGridTemplateColumn.CellStyle>
                       <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
-                          <Button Content="删除" Padding="3,0" Margin="0" ToolTip="删除此词条"
+                          <Button Content="删除" Width="44" Height="26" Padding="0" Margin="0"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                  ToolTip="删除此词条"
                                   Click="RemoveAffixButton_Click" Style="{StaticResource DangerButton}" />
                         </DataTemplate>
                       </DataGridTemplateColumn.CellTemplate>
