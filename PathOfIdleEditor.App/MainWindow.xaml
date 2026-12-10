@@ -280,9 +280,28 @@
                   <Label Grid.Column="2" Content="符文孔" />
                   <ComboBox Grid.Row="1" x:Name="EquipmentLevelCombo" SelectionChanged="EquipmentSelectionChanged" IsTextSearchEnabled="True" />
                   <ComboBox Grid.Row="1" Grid.Column="1" x:Name="EquipmentForgeLevelCombo" IsTextSearchEnabled="True" />
-                  <ComboBox Grid.Row="1" Grid.Column="2" x:Name="EquipmentSocketCombo" DisplayMemberPath="Name" ToolTip="保留游戏原生随机孔数，或指定新装备的符文孔数量。" />
+                  <ComboBox Grid.Row="1" Grid.Column="2" x:Name="EquipmentSocketCombo" DisplayMemberPath="Name"
+                            SelectionChanged="EquipmentSocketCombo_SelectionChanged"
+                            ToolTip="保留游戏原生随机孔数，或指定孔数后逐孔选择样式。" />
                 </Grid>
-                <TextBlock Grid.Row="6" Grid.ColumnSpan="2" x:Name="SocketRuleText" Foreground="#94A3B8" Margin="4,4,4,0" TextWrapping="Wrap" />
+                <StackPanel Grid.Row="6" Grid.ColumnSpan="2">
+                  <TextBlock x:Name="SocketRuleText" Foreground="#94A3B8" Margin="4,4,4,0" TextWrapping="Wrap" />
+                  <ScrollViewer MaxHeight="132" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl x:Name="EquipmentSocketItems">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <Grid Margin="0,2">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="80" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <Label Content="{Binding Name}" />
+                            <ComboBox Grid.Column="1" ItemsSource="{Binding Options}" DisplayMemberPath="Name"
+                                      SelectedValuePath="Value" SelectedValue="{Binding SelectedType, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                      ToolTip="此孔的样式；原生随机沿用游戏当前部位的生成规则。" />
+                          </Grid>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </ScrollViewer>
+                </StackPanel>
               </Grid>
             </Border>
 

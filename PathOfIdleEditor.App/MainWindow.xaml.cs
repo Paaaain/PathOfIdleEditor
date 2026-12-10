@@ -13,6 +13,7 @@ namespace PathOfIdleEditor.App;
 public partial class MainWindow : Window
 {
     private readonly ObservableCollection<AffixEdit> _affixes = new();
+    private readonly ObservableCollection<EquipmentSocketEdit> _equipmentSockets = new();
     private readonly ICollectionView _affixView;
     private readonly PropertyGroupDescription _affixGrouping = new(nameof(AffixEdit.QualityName));
     private readonly HashSet<Button> _affixAddButtons = new();
@@ -25,11 +26,13 @@ public partial class MainWindow : Window
     private bool _loadingControls;
     private int _rulesRequestVersion;
     private bool _updatingAffixChoices;
+    private bool _updatingSocketChoices;
     private bool _isBusy;
 
     public MainWindow()
     {
         InitializeComponent();
+        EquipmentSocketItems.ItemsSource = _equipmentSockets;
         _affixView = CollectionViewSource.GetDefaultView(_affixes);
         _affixView.GroupDescriptions.Add(_affixGrouping);
         AffixesGrid.ItemsSource = _affixView;
@@ -475,17 +478,20 @@ public partial class MainWindow : Window
         EquipmentSocketCombo.IsEnabled = false;
         GenerateEquipmentButton.IsEnabled = false;
         SocketRuleText.Text = "";
+        _equipmentSockets.Clear();
         AffixRuleText.Text = message;
     }
 
     private async Task LoadEquipmentRulesAsync(bool throwOnError = false)
     {
+        var previousSocketTypes = _equipmentSockets.Select(slot => slot.SelectedType).ToList();
         var requestVersion = ++_rulesRequestVersion;
         _equipmentRules = null;
         _affixGrouping.GroupNames.Clear();
         GenerateEquipmentButton.IsEnabled = false;
         EquipmentForgeLevelCombo.IsEnabled = false;
         EquipmentSocketCombo.IsEnabled = false;
+        _equipmentSockets.Clear();
         _affixes.Clear();
         RefreshAffixActions();
         if (EquipmentTemplateCombo.SelectedItem is not EquipmentTemplate template ||
@@ -521,12 +527,18 @@ public partial class MainWindow : Window
             var sockets = _equipmentRules.AllowedSocketCounts
                 .Select(count => new RuleOption { Value = count, Name = $"{count}孔" })
                 .Prepend(new RuleOption { Value = -1, Name = "随机" }).ToList();
-            EquipmentSocketCombo.ItemsSource = sockets;
-            EquipmentSocketCombo.SelectedItem = sockets.FirstOrDefault(item => item.Value == previousSocketCount) ?? sockets[0];
+            _updatingSocketChoices = true;
+            try
+            {
+                EquipmentSocketCombo.ItemsSource = sockets;
+                EquipmentSocketCombo.SelectedItem = sockets.FirstOrDefault(item => item.Value == previousSocketCount) ?? sockets[0];
+            }
+            finally
+            {
+                _updatingSocketChoices = false;
+            }
             EquipmentSocketCombo.IsEnabled = _equipmentRules.AllowedSocketCounts.Count > 0;
-            SocketRuleText.Text = _equipmentRules.AllowedSocketCounts.Count == 0
-                ? "桥接未提供符文孔规则，请更新桥接 DLL。当前仅保留原生随机。"
-                : $"开孔等级 {_equipmentRules.SocketLevelRequirement}，可选 0-{_equipmentRules.AllowedSocketCounts.Max()} 孔；默认原生随机。";
+            RefreshEquipmentSockets(previousSocketTypes);
             using (_affixView.DeferRefresh())
             {
                 _affixGrouping.GroupNames.Clear();
@@ -563,6 +575,48 @@ public partial class MainWindow : Window
                 throw;
             SetStatus($"读取装备规则失败：{exception.Message}", false);
         }
+    }
+
+    private void EquipmentSocketCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_updatingSocketChoices)
+            RefreshEquipmentSockets(_equipmentSockets.Select(slot => slot.SelectedType).ToList());
+    }
+
+    private void RefreshEquipmentSockets(List<int> previousTypes)
+    {
+        _equipmentSockets.Clear();
+        if (_equipmentRules == null)
+            return;
+        if (_equipmentRules.AllowedSocketCounts.Count == 0)
+        {
+            SocketRuleText.Text = "桥接未提供符文孔规则，请更新桥接 DLL。当前仅保留原生随机。";
+            return;
+        }
+        var summary = $"开孔等级 {_equipmentRules.SocketLevelRequirement}，手动可选 0-{_equipmentRules.AllowedSocketCounts.Max()} 孔（不受掉落孔数限制）。";
+        if (_equipmentRules.AllowedSocketTypes.Count == 0)
+        {
+            SocketRuleText.Text = summary + " 逐孔样式需更新桥接 DLL；当前使用原生随机样式。";
+            return;
+        }
+        if (EquipmentSocketCombo.SelectedItem is not RuleOption { Value: > 0 } count)
+        {
+            SocketRuleText.Text = summary + " 选择固定孔数后可逐孔指定样式；随机孔数同时保留原生样式。";
+            return;
+        }
+        var options = _equipmentRules.AllowedSocketTypes
+            .Prepend(new RuleOption { Value = -1, Name = "原生随机" }).ToList();
+        for (var index = 0; index < count.Value; index++)
+        {
+            var previous = index < previousTypes.Count ? previousTypes[index] : -1;
+            _equipmentSockets.Add(new EquipmentSocketEdit
+            {
+                Name = $"第 {index + 1} 孔",
+                Options = options,
+                SelectedType = options.Any(option => option.Value == previous) ? previous : -1
+            });
+        }
+        SocketRuleText.Text = summary + " 按顺序选择每个孔的样式。";
     }
 
     private List<AffixOption> GetAvailableAffixes(AffixEdit? replacing = null, string? qualityName = null)
@@ -742,6 +796,15 @@ public partial class MainWindow : Window
             int? socketCount = socketOption.Value == -1 ? null : socketOption.Value;
             if (socketCount.HasValue && !_equipmentRules.AllowedSocketCounts.Contains(socketCount.Value))
                 throw new InvalidOperationException("符文孔数量不适用于当前装备品质和等级。");
+            List<int?>? socketTypes = null;
+            if (socketCount.HasValue && _equipmentRules.AllowedSocketTypes.Count > 0)
+            {
+                if (_equipmentSockets.Count != socketCount.Value)
+                    throw new InvalidOperationException("符文孔样式与孔数不一致，请重新选择孔数。");
+                socketTypes = _equipmentSockets.Select(slot => slot.SelectedType == -1 ? (int?)null : slot.SelectedType).ToList();
+                if (socketTypes.Any(type => type.HasValue && !_equipmentRules.AllowedSocketTypes.Any(option => option.Value == type.Value)))
+                    throw new InvalidOperationException("存在无效的符文孔样式，请重新选择。");
+            }
             // UI 先给出即时反馈；桥接层收到请求后仍会按最新游戏规则再次验证。
             foreach (var affix in _affixes)
                 if (affix.Level < 1 || affix.Level > _equipmentRules.MaximumAffixLevel)
@@ -756,6 +819,7 @@ public partial class MainWindow : Window
                     Level = level,
                     ForgeLevel = forgeLevel,
                     SocketCount = socketCount,
+                    SocketTypes = socketTypes,
                     Affixes = _affixes.Select(CloneAffix).ToList()
                 }
             });

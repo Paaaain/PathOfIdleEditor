@@ -227,6 +227,7 @@ public sealed class EquipmentEdit
     public int Level { get; set; }
     public int ForgeLevel { get; set; }
     public int? SocketCount { get; set; }
+    public List<int?>? SocketTypes { get; set; }
     public List<AffixEdit> Affixes { get; set; } = new();
 }
 
@@ -237,10 +238,18 @@ public sealed class EquipmentRules
     public List<int> AllowedForgeLevels { get; set; } = new();
     public int SocketLevelRequirement { get; set; }
     public List<int> AllowedSocketCounts { get; set; } = new();
+    public List<RuleOption> AllowedSocketTypes { get; set; } = new();
     public Dictionary<int, int> AffixQualityLimits { get; set; } = new();
     public Dictionary<int, string> AffixQualityNames { get; set; } = new();
     public List<AffixOption> AllowedAffixes { get; set; } = new();
     public List<AffixEdit> GeneratedAffixes { get; set; } = new();
+}
+
+public sealed class EquipmentSocketEdit
+{
+    public string Name { get; set; } = "";
+    public List<RuleOption> Options { get; set; } = new();
+    public int SelectedType { get; set; } = -1;
 }
 
 internal static class AffixPresentation

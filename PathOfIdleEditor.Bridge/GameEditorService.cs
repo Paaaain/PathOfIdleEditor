@@ -7,6 +7,7 @@ internal static class GameEditorService
 {
     // 制作装备的等级上限；游戏表中高于该等级的档位不提供给编辑器。
     private const int EquipmentCraftLevelCap = 100;
+    private const int EquipmentManualSocketCap = 3;
 
     internal static EditorSnapshot GetSnapshot()
     {
@@ -675,7 +676,12 @@ internal static class GameEditorService
         {
             MaximumAffixLevel = Math.Max(1, levelData.affixMaxLevel),
             SocketLevelRequirement = TConstant.equipSlotLevel,
-            AllowedSocketCounts = GetAllowedSocketCounts(edit.Quality, edit.Level)
+            AllowedSocketCounts = GetAllowedSocketCounts(edit.Level),
+            AllowedSocketTypes = new List<RuleOption>
+            {
+                new() { Value = (int)ERuneSlotType.atk, Name = "攻击槽" },
+                new() { Value = (int)ERuneSlotType.def, Name = "防御槽" }
+            }
         };
         var equipmentLevelTable = TEquipLevel.create();
         // 游戏称该系统为“锻造”。锻造等级必须同时存在于锻造表，且基础等级加锻造等级后仍有装备等级数据。
@@ -844,6 +850,7 @@ internal static class GameEditorService
             throw new InvalidOperationException($"锻造等级 {edit.ForgeLevel} 不适用于当前装备等级。");
         if (edit.SocketCount.HasValue && !rules.AllowedSocketCounts.Contains(edit.SocketCount.Value))
             throw new InvalidOperationException($"符文孔数量 {edit.SocketCount.Value} 不适用于当前装备品质和等级。");
+        ValidateSocketTypes(edit, rules);
         if (edit.Affixes.Count > rules.MaximumAffixCount)
             throw new InvalidOperationException($"当前品级最多允许 {rules.MaximumAffixCount} 条词条。");
 
@@ -905,7 +912,7 @@ internal static class GameEditorService
         }
 
         if (edit.SocketCount.HasValue)
-            SetEquipmentSocketCount(saveItem, effectiveTemplate, edit.SocketCount.Value);
+            SetEquipmentSocketCount(saveItem, effectiveTemplate, edit.SocketCount.Value, edit.SocketTypes);
 
         // 第三个参数是 needCount，普通背包实例必须为 0，否则图标会显示“数量/1”。
         var item = ItemData.Create(saveItem, EItemPosType.bag, 0)
@@ -1391,37 +1398,45 @@ internal static class GameEditorService
         return result;
     }
 
-    private static List<int> GetAllowedSocketCounts(int quality, int level)
+    private static List<int> GetAllowedSocketCounts(int level)
     {
-        var maximum = 0;
-        if (level >= TConstant.equipSlotLevel)
-        {
-            var raw = TEquipQuality.create()[quality].slotCountArr;
-            if (raw != null)
-            {
-                var slots = raw.Cast<Il2CppSystem.Array>();
-                for (var row = 0; row < slots.GetLength(0); row++)
-                    if (slots.GetValue(row, 1).Unbox<int>() > 0)
-                        maximum = Math.Max(maximum, slots.GetValue(row, 0).Unbox<int>());
-            }
-        }
+        // 手动打造上限与掉落权重分离；未指定孔数时仍保留原生生成结果。
+        var maximum = level >= TConstant.equipSlotLevel ? EquipmentManualSocketCap : 0;
         var counts = new List<int>();
         for (var count = 0; count <= maximum; count++)
             counts.Add(count);
         return counts;
     }
 
-    private static void SetEquipmentSocketCount(SaveItemData save, TEquip template, int count)
+    private static void ValidateSocketTypes(EquipmentEdit edit, EquipmentRules rules)
+    {
+        if (edit.SocketTypes == null)
+            return;
+        if (!edit.SocketCount.HasValue || edit.SocketTypes.Count != edit.SocketCount.Value)
+            throw new InvalidOperationException("请先指定符文孔数量，并为每个孔提供一个样式或原生随机选项。");
+        for (var index = 0; index < edit.SocketTypes.Count; index++)
+            if (edit.SocketTypes[index] is int type && !rules.AllowedSocketTypes.Exists(option => option.Value == type))
+                throw new InvalidOperationException($"第 {index + 1} 个符文孔的样式 {type} 不受当前游戏支持。");
+    }
+
+    private static void SetEquipmentSocketCount(SaveItemData save, TEquip template, int count, List<int?>? types)
     {
         var slotQuality = TEquipLevel.create()[save.level].inlayRuneQuality;
         save.slotRuneList.Clear();
         for (var index = 0; index < count; index++)
         {
-            // 与原生 EquipRandomSlot 一致：武器末孔、护具首孔可能随机使用另一种孔型。
-            var attack = template.part <= 3;
-            if (count > 1 && index == (attack ? count - 1 : 0) && UnityEngine.Random.Range(0, 2) == 1)
-                attack = !attack;
-            var slot = SaveSlotRuneData.Create(index, attack ? ERuneSlotType.atk : ERuneSlotType.def, slotQuality)
+            ERuneSlotType type;
+            if (types?[index] is int selectedType)
+                type = (ERuneSlotType)selectedType;
+            else
+            {
+                // 与原生 EquipRandomSlot 一致：武器末孔、护具首孔可能随机使用另一种孔型。
+                var attack = template.part <= 3;
+                if (count > 1 && index == (attack ? count - 1 : 0) && UnityEngine.Random.Range(0, 2) == 1)
+                    attack = !attack;
+                type = attack ? ERuneSlotType.atk : ERuneSlotType.def;
+            }
+            var slot = SaveSlotRuneData.Create(index, type, slotQuality)
                 ?? throw new InvalidOperationException($"游戏拒绝创建第 {index + 1} 个符文孔。");
             save.slotRuneList.Add(slot);
         }
