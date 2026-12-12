@@ -133,6 +133,10 @@ public sealed class InventoryTemplate
     [JsonIgnore] public BitmapSource? Icon => Presentation?.Icon;
     [JsonIgnore] public string IconFallback => string.IsNullOrEmpty(Name) ? "?" : Name[..1];
     [JsonIgnore] public string LevelLabel => Level > 0 ? $"Lv.{Level}" : $"Q{Quality}";
+    // 下拉框显示的选项标签：宝箱这类按等级区分，符文等按品级区分。
+    [JsonIgnore] public string OptionLabel => Level > 0
+        ? $"Lv.{Level}"
+        : string.IsNullOrWhiteSpace(QualityName) ? $"品级 {Quality}" : QualityName;
     [JsonIgnore] public string NameSuffix => Type == 10 && Level > 0
         ? $"Lv.{Level}" : string.IsNullOrWhiteSpace(QualityName) ? $"品级 {Quality}" : QualityName;
     [JsonIgnore] public string Tooltip => $"{Display}\n{TypeName} · 品质 {Quality} · {NameSuffix}\n{Description}\n{Presentation?.IconWarning}";
@@ -149,6 +153,44 @@ public sealed class InventoryTemplate
         : $"{Id} · {Name} · {LevelDescription}";
 }
 
+public sealed class InventoryTemplateGroup : INotifyPropertyChanged
+{
+    private InventoryTemplate _selectedOption;
+
+    public InventoryTemplateGroup(IReadOnlyList<InventoryTemplate> options)
+    {
+        Options = options;
+        _selectedOption = options[0];
+    }
+
+    // 同一物品按等级或品级展开的多条候选合并为一行，用下拉框选择具体条目。
+    public IReadOnlyList<InventoryTemplate> Options { get; }
+    [JsonIgnore] public bool HasMultipleOptions => Options.Count > 1;
+    public InventoryTemplate SelectedOption
+    {
+        get => _selectedOption;
+        set
+        {
+            if (value == null || ReferenceEquals(_selectedOption, value) || !Options.Contains(value))
+                return;
+            _selectedOption = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedOption)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LevelLabel)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NameSuffix)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Tooltip)));
+        }
+    }
+
+    [JsonIgnore] public string Name => SelectedOption.Name;
+    [JsonIgnore] public string LevelLabel => SelectedOption.LevelLabel;
+    [JsonIgnore] public string NameSuffix => SelectedOption.NameSuffix;
+    [JsonIgnore] public string Tooltip => SelectedOption.Tooltip;
+    [JsonIgnore] public IconDefinition? Presentation => SelectedOption.Presentation;
+    [JsonIgnore] public BitmapSource? Icon => SelectedOption.Icon;
+    [JsonIgnore] public string IconFallback => SelectedOption.IconFallback;
+    public event PropertyChangedEventHandler? PropertyChanged;
+}
+
 public sealed class InventoryItemEdit : INotifyPropertyChanged
 {
     private int _count;
@@ -156,8 +198,10 @@ public sealed class InventoryItemEdit : INotifyPropertyChanged
     [JsonIgnore] public IconDefinition? Presentation { get; set; }
     [JsonIgnore] public BitmapSource? Icon => Presentation?.Icon;
     [JsonIgnore] public string IconFallback => string.IsNullOrEmpty(Name) ? "?" : Name[..1];
-    [JsonIgnore] public string LevelLabel => $"Lv.{Level}";
-    [JsonIgnore] public string Tooltip => $"{Name} · ID {Id}\n{ContainerName} · 槽位 {FieldIndex}\n品质 {Quality} · 等级 {Level} · 数量 {Count}\n{Presentation?.IconWarning}";
+    // 符文用品质代替等级；等级为 0 的物品不显示角标。
+    [JsonIgnore] public string QualityLabel => string.IsNullOrWhiteSpace(QualityName) ? $"品级 {Quality}" : QualityName;
+    [JsonIgnore] public string LevelLabel => Type == 3 ? QualityLabel : Level > 0 ? $"Lv.{Level}" : "";
+    [JsonIgnore] public string Tooltip => $"{Name} · ID {Id}\n{ContainerName} · 槽位 {FieldIndex}\n{QualityLabel}{(Level > 0 ? $" · 等级 {Level}" : "")} · 数量 {Count}\n{Presentation?.IconWarning}";
     public int Container { get; set; }
     public string ContainerName { get; set; } = "";
     public int FieldIndex { get; set; }
@@ -166,6 +210,7 @@ public sealed class InventoryItemEdit : INotifyPropertyChanged
     public int Id { get; set; }
     public string Name { get; set; } = "";
     public int Quality { get; set; }
+    public string QualityName { get; set; } = "";
     public int Level { get; set; }
     public int Count
     {
@@ -237,6 +282,7 @@ public sealed class EquipmentRules
     public int MaximumAffixLevel { get; set; }
     public List<int> AllowedForgeLevels { get; set; } = new();
     public int SocketLevelRequirement { get; set; }
+    public bool CanAddSockets { get; set; }
     public List<int> AllowedSocketCounts { get; set; } = new();
     public List<RuleOption> AllowedSocketTypes { get; set; } = new();
     public Dictionary<int, int> AffixQualityLimits { get; set; } = new();

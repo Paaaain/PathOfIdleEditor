@@ -383,6 +383,8 @@ internal static class GameEditorService
                 {
                     Type = (int)EItemType.rune, TypeName = GetItemTypeName(EItemType.rune), Id = pair.Key,
                     Name = pair.Value.name ?? $"符文 {pair.Key}", Quality = qualityPair.Key,
+                    // 符文按品级区分同一名称的候选，下拉框直接显示 TRuneQuality 名称。
+                    QualityName = qualityPair.Value.name ?? $"品级 {qualityPair.Key}",
                     LevelDescription = $"品级 {qualityPair.Key} · {qualityPair.Value.name}"
                 });
             }
@@ -643,10 +645,24 @@ internal static class GameEditorService
                 Id = save.id,
                 Name = itemData.GetName() ?? $"物品 {save.id}",
                 Quality = save.quality,
+                QualityName = GetItemQualityName(save.type, save.quality),
                 Level = save.level,
                 Count = save.count
             });
         }
+    }
+
+    private static string GetItemQualityName(EItemType type, int quality)
+    {
+        if (type == EItemType.rune)
+        {
+            var runeQualities = TRuneQuality.create();
+            return runeQualities.ContainsKey(quality) && runeQualities[quality] != null
+                ? runeQualities[quality].name : $"品级 {quality}";
+        }
+        var itemQualities = TItemQuality.create();
+        return itemQualities.ContainsKey(quality) && itemQualities[quality] != null
+            ? itemQualities[quality].name : $"品级 {quality}";
     }
 
     private static bool IsEditableItemType(EItemType type) =>
@@ -676,6 +692,7 @@ internal static class GameEditorService
         {
             MaximumAffixLevel = Math.Max(1, levelData.affixMaxLevel),
             SocketLevelRequirement = TConstant.equipSlotLevel,
+            CanAddSockets = edit.Level >= TConstant.equipSlotLevel,
             AllowedSocketCounts = GetAllowedSocketCounts(edit.Level),
             AllowedSocketTypes = new List<RuleOption>
             {
@@ -850,8 +867,7 @@ internal static class GameEditorService
             throw new InvalidOperationException($"锻造等级 {edit.ForgeLevel} 不适用于当前装备等级。");
         if (edit.SocketCount.HasValue && !rules.AllowedSocketCounts.Contains(edit.SocketCount.Value))
             throw new InvalidOperationException($"符文孔数量 {edit.SocketCount.Value} 不适用于当前装备品质和等级。");
-        ValidateSocketTypes(edit, rules);
-        if (edit.Affixes.Count > rules.MaximumAffixCount)
+        ValidateSocketTypes(edit, rules);        if (edit.Affixes.Count > rules.MaximumAffixCount)
             throw new InvalidOperationException($"当前品级最多允许 {rules.MaximumAffixCount} 条词条。");
 
         // 先创建保存数据，以实际生成后的模板 ID 读取神话专属词条。
@@ -911,8 +927,16 @@ internal static class GameEditorService
             saveItem.affixList.Add(saveAffix);
         }
 
-        if (edit.SocketCount.HasValue)
-            SetEquipmentSocketCount(saveItem, effectiveTemplate, edit.SocketCount.Value, edit.SocketTypes);
+        if (rules.CanAddSockets)
+        {
+            if (edit.SocketCount.HasValue)
+                SetEquipmentSocketCount(saveItem, effectiveTemplate, edit.SocketCount.Value, edit.SocketTypes);
+        }
+        else
+        {
+            // 等级不足时固定 0 孔，避免原生随机结果带出无法打造的孔位。
+            SetEquipmentSocketCount(saveItem, effectiveTemplate, 0, null);
+        }
 
         // 第三个参数是 needCount，普通背包实例必须为 0，否则图标会显示“数量/1”。
         var item = ItemData.Create(saveItem, EItemPosType.bag, 0)
@@ -1410,6 +1434,13 @@ internal static class GameEditorService
 
     private static void ValidateSocketTypes(EquipmentEdit edit, EquipmentRules rules)
     {
+        if (!rules.CanAddSockets)
+        {
+            // 等级不足时原生随机也可能带出孔位，直接拒绝任何开孔请求。
+            if (edit.SocketCount is > 0 || edit.SocketTypes?.Count > 0)
+                throw new InvalidOperationException($"装备等级 {edit.Level} 低于开孔等级 {rules.SocketLevelRequirement}，不能添加符文孔。");
+            return;
+        }
         if (edit.SocketTypes == null)
             return;
         if (!edit.SocketCount.HasValue || edit.SocketTypes.Count != edit.SocketCount.Value)

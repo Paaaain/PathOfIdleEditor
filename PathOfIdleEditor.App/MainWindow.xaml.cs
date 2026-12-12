@@ -21,12 +21,15 @@ public partial class MainWindow : Window
     private EquipmentRules? _equipmentRules;
     private ICollectionView? _equipmentView;
     private ICollectionView? _inventoryTemplateView;
+    private List<InventoryTemplateGroup> _inventoryTemplateGroups = new();
     private ICollectionView? _inventoryView;
     private readonly Dictionary<HeroEdit, Dictionary<int, List<SkillOption>>> _talentSkillOptionCatalogs = new();
     private bool _loadingControls;
     private int _rulesRequestVersion;
     private bool _updatingAffixChoices;
     private bool _updatingSocketChoices;
+    private bool _updatingRuneQuality;
+    private readonly List<RuleOption> _runeQualityOptions = new();
     private bool _isBusy;
 
     public MainWindow()
@@ -142,7 +145,7 @@ public partial class MainWindow : Window
     private void BindInventory(InventorySnapshot inventory)
     {
         // 桥接返回的是全新快照；用稳定字段恢复选项，避免添加后跳回当前类型的第一项。
-        var selectedTemplate = InventoryTemplateCombo.SelectedItem as InventoryTemplate;
+        var selectedTemplate = (InventoryTemplateCombo.SelectedItem as InventoryTemplateGroup)?.SelectedOption;
         var selectedBagItem = InventoryGrid.SelectedItem as InventoryItemEdit;
         if (_snapshot != null)
             _snapshot.Inventory = inventory;
@@ -154,7 +157,17 @@ public partial class MainWindow : Window
             currency.Presentation = ResolveIcon(inventory.Icons, currency.IconKey);
         CurrencyItems.ItemsSource = inventory.Currencies;
         CurrencyHint.Visibility = inventory.Currencies.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        _inventoryTemplateView = CollectionViewSource.GetDefaultView(inventory.AvailableItems);
+        _inventoryTemplateGroups = inventory.AvailableItems
+            .GroupBy(item => (item.Type, item.Id, item.Name))
+            .Select(group => new InventoryTemplateGroup(
+                group.OrderBy(item => item.Level)
+                    .ThenBy(item => item.Quality)
+                    .ThenBy(item => item.LevelDescription, StringComparer.Ordinal).ToList()))
+            .OrderBy(group => group.SelectedOption.Type)
+            .ThenBy(group => group.SelectedOption.Id)
+            .ThenBy(group => group.SelectedOption.Quality)
+            .ToList();
+        _inventoryTemplateView = CollectionViewSource.GetDefaultView(_inventoryTemplateGroups);
         _inventoryView = CollectionViewSource.GetDefaultView(inventory.BagItems);
         InventoryTemplateCombo.ItemsSource = _inventoryTemplateView;
         InventoryGrid.ItemsSource = _inventoryView;
@@ -162,11 +175,18 @@ public partial class MainWindow : Window
 
         if (selectedTemplate != null)
         {
-            var restoredTemplate = inventory.AvailableItems.FirstOrDefault(item =>
-                item.Type == selectedTemplate.Type && item.Id == selectedTemplate.Id &&
-                item.Quality == selectedTemplate.Quality && item.Level == selectedTemplate.Level);
-            if (restoredTemplate != null && _inventoryTemplateView.Contains(restoredTemplate))
-                InventoryTemplateCombo.SelectedItem = restoredTemplate;
+            var restoredGroup = _inventoryTemplateGroups.FirstOrDefault(group =>
+                group.SelectedOption.Type == selectedTemplate.Type && group.SelectedOption.Id == selectedTemplate.Id &&
+                group.SelectedOption.Name == selectedTemplate.Name);
+            var restoredOption = restoredGroup?.Options.FirstOrDefault(option =>
+                option.Quality == selectedTemplate.Quality && option.Level == selectedTemplate.Level &&
+                option.LevelDescription == selectedTemplate.LevelDescription);
+            if (restoredGroup != null && restoredOption != null)
+            {
+                restoredGroup.SelectedOption = restoredOption;
+                if (_inventoryTemplateView.Contains(restoredGroup))
+                    InventoryTemplateCombo.SelectedItem = restoredGroup;
+            }
         }
         EnsureInventoryTemplateSelection();
 
@@ -305,22 +325,86 @@ public partial class MainWindow : Window
         if (_inventoryTemplateView == null || _inventoryView == null)
             return;
         var type = GetSelectedInventoryType();
+        RefreshRuneQualityFilter(type);
+        var runeQuality = type == 3 ? GetSelectedRuneQuality() : -1;
+        // 选定符文品质后，可添加列表也切到该品质，保持一致。
+        if (runeQuality >= 0)
+            foreach (var group in _inventoryTemplateGroups)
+                if (group.Options.FirstOrDefault(option => option.Type == type && option.Quality == runeQuality) is { } match)
+                    group.SelectedOption = match;
         var templateKeyword = InventoryTemplateSearchText.Text.Trim();
         var bagKeyword = InventorySearchText.Text.Trim();
-        _inventoryTemplateView.Filter = item => item is InventoryTemplate template && template.Type == type &&
-            !(template.Type == 1 && template.Id is 1 or 2 or 3) &&
-            (string.IsNullOrWhiteSpace(templateKeyword) ||
-             template.Name.Contains(templateKeyword, StringComparison.CurrentCultureIgnoreCase) ||
-             template.NameSuffix.Contains(templateKeyword, StringComparison.CurrentCultureIgnoreCase) ||
-             template.Id.ToString(CultureInfo.InvariantCulture).Contains(templateKeyword, StringComparison.OrdinalIgnoreCase) ||
-             template.LevelDescription.Contains(templateKeyword, StringComparison.CurrentCultureIgnoreCase));
+        _inventoryTemplateView.Filter = item => item is InventoryTemplateGroup group &&
+            group.Options.Any(template => template.Type == type &&
+                !(template.Type == 1 && template.Id is 1 or 2 or 3) &&
+                (runeQuality < 0 || template.Quality == runeQuality) &&
+                (string.IsNullOrWhiteSpace(templateKeyword) ||
+                 template.Name.Contains(templateKeyword, StringComparison.CurrentCultureIgnoreCase) ||
+                 template.NameSuffix.Contains(templateKeyword, StringComparison.CurrentCultureIgnoreCase) ||
+                 template.Id.ToString(CultureInfo.InvariantCulture).Contains(templateKeyword, StringComparison.OrdinalIgnoreCase) ||
+                 template.LevelDescription.Contains(templateKeyword, StringComparison.CurrentCultureIgnoreCase)));
         _inventoryView.Filter = item => item is InventoryItemEdit inventoryItem && inventoryItem.Type == type &&
             !(inventoryItem.Type == 1 && inventoryItem.Id is 1 or 2 or 3) &&
+            (runeQuality < 0 || inventoryItem.Quality == runeQuality) &&
             (string.IsNullOrWhiteSpace(bagKeyword) ||
              inventoryItem.Name.Contains(bagKeyword, StringComparison.CurrentCultureIgnoreCase) ||
              inventoryItem.Id.ToString(CultureInfo.InvariantCulture).Contains(bagKeyword, StringComparison.OrdinalIgnoreCase));
         _inventoryTemplateView.Refresh();
         _inventoryView.Refresh();
+    }
+
+    private int GetSelectedRuneQuality() => (RuneQualityCombo.SelectedItem as RuleOption)?.Value ?? -1;
+
+    private void RuneQualityCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingRuneQuality)
+            return;
+        RefreshInventoryFilters();
+        if (InventoryGrid.SelectedItem != null && !_inventoryView!.Contains(InventoryGrid.SelectedItem))
+            InventoryGrid.SelectedItem = null;
+    }
+
+    // 符文按品质分段：选项来自背包与可添加列表中的实际品质。
+    private void RefreshRuneQualityFilter(int type)
+    {
+        RuneQualityFilter.Visibility = type == 3 ? Visibility.Visible : Visibility.Collapsed;
+        if (type != 3)
+            return;
+        var qualities = new Dictionary<int, string>();
+        void Register(int quality, string name) =>
+            qualities[quality] = string.IsNullOrWhiteSpace(name) ? $"品级 {quality}" : name;
+        if (_inventoryView?.SourceCollection is IEnumerable<InventoryItemEdit> bagItems)
+            foreach (var item in bagItems)
+                if (item.Type == 3)
+                    Register(item.Quality, item.QualityName);
+        foreach (var template in _inventoryTemplateGroups.SelectMany(group => group.Options))
+            if (template.Type == 3)
+                Register(template.Quality, template.QualityName);
+        var previous = GetSelectedRuneQuality();
+        var desired = qualities
+            .OrderBy(pair => pair.Key)
+            .Select(pair => new RuleOption { Value = pair.Key, Name = pair.Value })
+            .Prepend(new RuleOption { Value = -1, Name = "全部品质" })
+            .ToList();
+        // 品质集合未变化时保留现有选项对象，避免已选中的项因重建而失效。
+        if (_runeQualityOptions.Count == desired.Count &&
+            _runeQualityOptions.Zip(desired).All(pair =>
+                pair.First.Value == pair.Second.Value && pair.First.Name == pair.Second.Name))
+            return;
+        _runeQualityOptions.Clear();
+        _runeQualityOptions.AddRange(desired);
+        _updatingRuneQuality = true;
+        try
+        {
+            RuneQualityCombo.ItemsSource = null;
+            RuneQualityCombo.ItemsSource = _runeQualityOptions;
+            RuneQualityCombo.SelectedItem = _runeQualityOptions.FirstOrDefault(option => option.Value == previous)
+                ?? _runeQualityOptions[0];
+        }
+        finally
+        {
+            _updatingRuneQuality = false;
+        }
     }
 
     private void EnsureInventoryTemplateSelection()
@@ -346,8 +430,9 @@ public partial class MainWindow : Window
     {
         await RunAsync(async () =>
         {
-            var template = InventoryTemplateCombo.SelectedItem as InventoryTemplate
+            var group = InventoryTemplateCombo.SelectedItem as InventoryTemplateGroup
                 ?? throw new InvalidOperationException("请选择要增加的物品。");
+            var template = group.SelectedOption;
             var count = ParseInt(AddInventoryCountText.Text, "增加数量");
             if (count <= 0)
                 throw new InvalidOperationException("增加数量必须大于 0。");
@@ -524,20 +609,28 @@ public partial class MainWindow : Window
                 : _equipmentRules.AllowedForgeLevels.FirstOrDefault();
             EquipmentForgeLevelCombo.IsEnabled = true;
             var previousSocketCount = (EquipmentSocketCombo.SelectedItem as RuleOption)?.Value ?? -1;
-            var sockets = _equipmentRules.AllowedSocketCounts
-                .Select(count => new RuleOption { Value = count, Name = $"{count}孔" })
-                .Prepend(new RuleOption { Value = -1, Name = "随机" }).ToList();
+            var sockets = _equipmentRules.CanAddSockets
+                ? _equipmentRules.AllowedSocketCounts
+                    .Select(count => new RuleOption { Value = count, Name = $"{count}孔" })
+                    .Prepend(new RuleOption { Value = -1, Name = "随机" }).ToList()
+                // 等级不足时不允许开孔：只保留 0 孔，默认选中且不可切换。
+                : new List<RuleOption> { new() { Value = 0, Name = "0孔" } };
             _updatingSocketChoices = true;
             try
             {
                 EquipmentSocketCombo.ItemsSource = sockets;
-                EquipmentSocketCombo.SelectedItem = sockets.FirstOrDefault(item => item.Value == previousSocketCount) ?? sockets[0];
+                EquipmentSocketCombo.SelectedItem = _equipmentRules.CanAddSockets
+                    ? sockets.FirstOrDefault(item => item.Value == previousSocketCount) ?? sockets[0]
+                    : sockets[0];
             }
             finally
             {
                 _updatingSocketChoices = false;
             }
-            EquipmentSocketCombo.IsEnabled = _equipmentRules.AllowedSocketCounts.Count > 0;
+            EquipmentSocketCombo.IsEnabled = _equipmentRules.CanAddSockets && _equipmentRules.AllowedSocketCounts.Count > 0;
+            EquipmentSocketCombo.ToolTip = _equipmentRules.CanAddSockets
+                ? "保留游戏原生随机孔数，或指定孔数后逐孔选择样式。"
+                : $"装备等级低于开孔等级 {_equipmentRules.SocketLevelRequirement}，不能添加符文孔。";
             RefreshEquipmentSockets(previousSocketTypes);
             using (_affixView.DeferRefresh())
             {
@@ -588,6 +681,12 @@ public partial class MainWindow : Window
         _equipmentSockets.Clear();
         if (_equipmentRules == null)
             return;
+        if (!_equipmentRules.CanAddSockets)
+        {
+            var levelText = EquipmentLevelCombo.SelectedItem is int level ? level.ToString(CultureInfo.InvariantCulture) : "当前";
+            SocketRuleText.Text = $"装备等级 {levelText} 低于开孔等级 {_equipmentRules.SocketLevelRequirement}，无法添加符文孔，固定为 0 孔。";
+            return;
+        }
         if (_equipmentRules.AllowedSocketCounts.Count == 0)
         {
             SocketRuleText.Text = "桥接未提供符文孔规则，请更新桥接 DLL。当前仅保留原生随机。";
@@ -793,11 +892,12 @@ public partial class MainWindow : Window
                 throw new InvalidOperationException("尚未读取当前组合的游戏规则。");
             var socketOption = EquipmentSocketCombo.SelectedItem as RuleOption
                 ?? throw new InvalidOperationException("请选择符文孔数量或原生随机。");
-            int? socketCount = socketOption.Value == -1 ? null : socketOption.Value;
+            // 等级不足时固定 0 孔，界面也会禁用选择。
+            int? socketCount = !_equipmentRules.CanAddSockets ? 0 : socketOption.Value == -1 ? null : socketOption.Value;
             if (socketCount.HasValue && !_equipmentRules.AllowedSocketCounts.Contains(socketCount.Value))
                 throw new InvalidOperationException("符文孔数量不适用于当前装备品质和等级。");
             List<int?>? socketTypes = null;
-            if (socketCount.HasValue && _equipmentRules.AllowedSocketTypes.Count > 0)
+            if (_equipmentRules.CanAddSockets && socketCount.HasValue && _equipmentRules.AllowedSocketTypes.Count > 0)
             {
                 if (_equipmentSockets.Count != socketCount.Value)
                     throw new InvalidOperationException("符文孔样式与孔数不一致，请重新选择孔数。");

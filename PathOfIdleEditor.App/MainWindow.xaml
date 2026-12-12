@@ -32,8 +32,18 @@
               <Image Source="{Binding Icon}" Margin="3" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
             </Grid>
           </Border>
-          <Border Background="#E508101B" VerticalAlignment="Bottom" CornerRadius="0,0,4,4" Padding="2,1">
+          <Border x:Name="LevelBadge" Background="#E508101B" VerticalAlignment="Bottom" CornerRadius="0,0,4,4" Padding="2,1">
             <TextBlock Text="{Binding LevelLabel}" HorizontalAlignment="Center" Foreground="#FCD67A" FontSize="11" FontWeight="SemiBold" />
+            <Border.Style>
+              <Style TargetType="Border">
+                <!-- 等级为 0 且不属于符文时没有可显示的角标文字，整块隐藏。 -->
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding LevelLabel}" Value="">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Border.Style>
           </Border>
         </Grid>
         <TextBlock Text="{Binding Name}" FontSize="11" TextTrimming="CharacterEllipsis" MaxWidth="86"
@@ -191,6 +201,62 @@
       <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" />
       <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
       <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></Setter.Value></Setter>
+    </Style>
+    <DataTemplate x:Key="InventoryTemplateGroupContent">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="34" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+        <Border Width="32" Height="32" Background="#080F1A" CornerRadius="4" VerticalAlignment="Center">
+          <Grid>
+            <TextBlock Text="{Binding IconFallback}" Foreground="#94A3B8" FontSize="20"
+                       HorizontalAlignment="Center" VerticalAlignment="Center">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Visibility" Value="Collapsed" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding Icon}" Value="{x:Null}">
+                      <Setter Property="Visibility" Value="Visible" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+            <Image Source="{Binding Icon}" Stretch="Uniform" Margin="2" />
+          </Grid>
+        </Border>
+        <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" Margin="8,0,2,0"
+                   TextTrimming="CharacterEllipsis" />
+        <!-- 同名物品按等级/品级展开的候选项合并为一行，通过下拉框确认具体条目。 -->
+        <TextBlock Grid.Column="2" Text="{Binding NameSuffix}" VerticalAlignment="Center" Margin="6,0,2,0"
+                   Foreground="#FCD67A">
+          <TextBlock.Style>
+            <Style TargetType="TextBlock">
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding HasMultipleOptions}" Value="True">
+                  <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </TextBlock.Style>
+        </TextBlock>
+        <ComboBox Grid.Column="2" ItemsSource="{Binding Options}" DisplayMemberPath="OptionLabel"
+                  SelectedItem="{Binding SelectedOption, Mode=TwoWay}"
+                  MinWidth="78" Padding="8,2" Margin="4,0,2,0" VerticalAlignment="Center"
+                  ToolTip="选择要添加的等级或品级">
+          <ComboBox.Style>
+            <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+              <Setter Property="Visibility" Value="Collapsed" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding HasMultipleOptions}" Value="True">
+                  <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </ComboBox.Style>
+        </ComboBox>
+      </Grid>
+    </DataTemplate>
+    <Style x:Key="InventoryTemplateGroupList" TargetType="ListBox" BasedOn="{StaticResource IconNameList}">
+      <Setter Property="ItemTemplate" Value="{StaticResource InventoryTemplateGroupContent}" />
     </Style>
     <Style x:Key="AffixReadOnlyCell" TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
       <Setter Property="IsHitTestVisible" Value="False" />
@@ -484,14 +550,22 @@
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="12" /><ColumnDefinition Width="290" /></Grid.ColumnDefinitions>
             <Border Style="{StaticResource Card}" Padding="10" Margin="0">
             <Grid>
-              <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+              <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
               <TextBlock Text="背包" FontSize="18" FontWeight="SemiBold" Margin="4,0,4,6" />
-              <TextBox Grid.Row="1" x:Name="InventorySearchText" TextChanged="InventorySearchText_TextChanged" ToolTip="搜索当前类别中的名称或 ID" />
-              <ListBox Grid.Row="2" x:Name="InventoryGrid" Style="{StaticResource CatalogList}" ItemTemplate="{StaticResource BagIconContent}" Margin="4,6"
+              <!-- 仅符文分类显示：按品质分段查看背包中的符文与数量。 -->
+              <Grid Grid.Row="1" x:Name="RuneQualityFilter" Visibility="Collapsed" Margin="0,0,0,2">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <Label Content="品质" Padding="4,0" />
+                <ComboBox Grid.Column="1" x:Name="RuneQualityCombo" DisplayMemberPath="Name"
+                          SelectionChanged="RuneQualityCombo_SelectionChanged"
+                          ToolTip="按品质筛选符文" />
+              </Grid>
+              <TextBox Grid.Row="2" x:Name="InventorySearchText" TextChanged="InventorySearchText_TextChanged" ToolTip="搜索当前类别中的名称或 ID" />
+              <ListBox Grid.Row="3" x:Name="InventoryGrid" Style="{StaticResource CatalogList}" ItemTemplate="{StaticResource BagIconContent}" Margin="4,6"
                        ItemContainerStyle="{StaticResource InventoryCatalogItem}" SelectionChanged="InventoryGrid_SelectionChanged">
                 <ListBox.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
               </ListBox>
-              <StackPanel Grid.Row="3">
+              <StackPanel Grid.Row="4">
                 <Grid x:Name="InventoryItemEditor">
                   <Grid.Style>
                     <Style TargetType="Grid">
@@ -514,7 +588,7 @@
               <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
               <TextBlock Text="增加物品" FontSize="18" FontWeight="SemiBold" Margin="4,0,4,6" />
               <TextBox Grid.Row="1" x:Name="InventoryTemplateSearchText" TextChanged="InventoryTemplateSearchText_TextChanged" ToolTip="搜索候选物品名称或 ID" />
-              <ListBox Grid.Row="2" x:Name="InventoryTemplateCombo" Style="{StaticResource IconNameList}" Margin="4,6" />
+              <ListBox Grid.Row="2" x:Name="InventoryTemplateCombo" Style="{StaticResource InventoryTemplateGroupList}" Margin="4,6" />
               <Grid Grid.Row="3">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                 <Label Content="数量" />

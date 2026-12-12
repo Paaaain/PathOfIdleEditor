@@ -124,6 +124,7 @@ internal sealed class InventoryItemEdit
     public int Id { get; set; }
     public string Name { get; set; } = "";
     public int Quality { get; set; }
+    public string QualityName { get; set; } = "";
     public int Level { get; set; }
     public int Count { get; set; }
 }
@@ -177,6 +178,7 @@ internal sealed class EquipmentRules
     public int MaximumAffixLevel { get; set; }
     public List<int> AllowedForgeLevels { get; set; } = new();
     public int SocketLevelRequirement { get; set; }
+    public bool CanAddSockets { get; set; }
     public List<int> AllowedSocketCounts { get; set; } = new();
     public List<RuleOption> AllowedSocketTypes { get; set; } = new();
     public Dictionary<int, int> AffixQualityLimits { get; set; } = new();
