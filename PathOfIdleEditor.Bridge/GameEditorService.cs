@@ -3,7 +3,8 @@ using System.Collections.Generic;
 
 namespace PathOfIdleEditor;
 
-internal static class GameEditorService
+// 装备词条池 / 数量上限等共享辅助方法放在 EquipmentRulesBuilder.cs，与本文件同属一个 partial 类。
+internal static partial class GameEditorService
 {
     // 制作装备的等级上限；游戏表中高于该等级的档位不提供给编辑器。
     private const int EquipmentCraftLevelCap = 100;
@@ -80,6 +81,9 @@ internal static class GameEditorService
             if (hero?.saveHeroData != null)
                 snapshot.Heroes.Add(CreateHeroEdit(hero, maximumHeroLevel));
         }
+        // 角色头像与模板图标共用同一份图集，避免切换角色时再单独请求。
+        foreach (var hero in snapshot.Heroes)
+            GameIconService.Add(snapshot.Icons, hero.IconKey);
         snapshot.Inventory = GetInventorySnapshot(lord);
         snapshot.Lord = CreateLordEdit(lord);
         TalentPresentationService.Populate(snapshot);
@@ -680,7 +684,6 @@ internal static class GameEditorService
     internal static EquipmentRules GetEquipmentRules(EquipmentEdit edit)
     {
         var template = RequireEquipmentRequest(edit);
-        var levelData = TEquipLevel.create()[edit.Level];
 
         // 创建未入包的预览装备，让游戏原生生成器决定该组合的默认词条和数量规则。
         var preview = SaveItemData.CreateEquip(edit.TemplateId, edit.Quality, edit.Level)
@@ -688,18 +691,7 @@ internal static class GameEditorService
         // 神话生成会把基础装备 ID 切换到 upMyth 指向的专用模板；专属词条位于该模板，
         // 不能继续从下拉框中选中的基础模板读取。
         var effectiveTemplate = ResolveGeneratedEquipmentTemplate(preview, template);
-        var rules = new EquipmentRules
-        {
-            MaximumAffixLevel = Math.Max(1, levelData.affixMaxLevel),
-            SocketLevelRequirement = TConstant.equipSlotLevel,
-            CanAddSockets = edit.Level >= TConstant.equipSlotLevel,
-            AllowedSocketCounts = GetAllowedSocketCounts(edit.Level),
-            AllowedSocketTypes = new List<RuleOption>
-            {
-                new() { Value = (int)ERuneSlotType.atk, Name = "攻击槽" },
-                new() { Value = (int)ERuneSlotType.def, Name = "防御槽" }
-            }
-        };
+        var rules = CreateEquipmentRulesBase(edit.Level);
         var equipmentLevelTable = TEquipLevel.create();
         // 游戏称该系统为“锻造”。锻造等级必须同时存在于锻造表，且基础等级加锻造等级后仍有装备等级数据。
         foreach (var pair in TEquipForge.create())
@@ -749,71 +741,22 @@ internal static class GameEditorService
         }
 
         // 套装、传奇等装备可能带有品级表计数之外的固定词条；这些类别以原生结果为准保留。
-        foreach (var pair in generatedQualityCounts)
-        {
-            rules.AffixQualityLimits.TryGetValue(pair.Key, out var configuredCount);
-            AddAffixQualityLimit(rules, affixQualityTable, pair.Key, Math.Max(configuredCount, pair.Value));
-        }
         // 传奇/神话专属词条由具体装备的 legendAffixArr 声明，不属于按部位查询的通用随机池。
-        // 神话品级必须读取 upMyth 生成后的模板，并把固定词条数加入该类别的数量上限。
         var equipmentSpecialAffixes = BuildEquipmentSpecialAffixMap(effectiveTemplate, edit.Quality);
-        if (equipmentSpecialAffixes.Count > 0)
-        {
-            rules.AffixQualityLimits.TryGetValue(edit.Quality, out var configuredSpecialCount);
-            AddAffixQualityLimit(rules, affixQualityTable, edit.Quality,
-                Math.Max(configuredSpecialCount, equipmentSpecialAffixes.Count));
-        }
-        foreach (var limit in rules.AffixQualityLimits.Values)
-            rules.MaximumAffixCount += limit;
+        AddObservedAffixQualityLimits(rules, affixQualityTable, generatedQualityCounts);
+        AddSpecialAffixQualityLimit(rules, affixQualityTable, edit.Quality, equipmentSpecialAffixes.Count);
+        FinalizeAffixQualityLimits(rules);
 
         // 只按实际数量大于 0 的词条档位读取原生池；稀有专属装备不会混入普通词条。
-        var poolByKey = BuildAffixPoolMap(effectiveTemplate, edit.Level, rules.AffixQualityLimits.Keys);
-        var allowedAffixKeys = new HashSet<(int Id, int Quality)>();
-        foreach (var pair in poolByKey)
-        {
-            if (!affixTable.ContainsKey(pair.Key.Id))
-                continue;
-            var affix = affixTable[pair.Key.Id];
-            var qualityName = affixQualityTable.ContainsKey(pair.Key.Quality)
-                ? affixQualityTable[pair.Key.Quality].name
-                : $"词条档位 {pair.Key.Quality}";
-            rules.AffixQualityNames[pair.Key.Quality] = qualityName;
-            rules.AllowedAffixes.Add(new AffixOption
-            {
-                Id = affix.id,
-                // 同一基础词条可由不同档位的原生池生成，类别必须使用查询池的档位。
-                Quality = pair.Key.Quality,
-                QualityName = qualityName,
-                Name = GetAffixName(affix),
-                ValueRanges = BuildAffixValueRanges(affix, pair.Key.Quality, pair.Value.Rate,
-                    rules.MaximumAffixLevel)
-            });
-            allowedAffixKeys.Add(pair.Key);
-        }
+        var poolByKey = BuildAffixCatalog(rules, effectiveTemplate, edit.Level,
+            affixTable, affixQualityTable, equipmentSpecialAffixes);
+
+        // CreateEquip 尚未构造运行时 ItemEquipData，因此可能还没有执行 AppendSpecialAffix。
+        // 专属词条是模板固定内容，直接补进默认编辑行，最终提交仍走原生 SaveAffixData.Create。
         foreach (var pair in equipmentSpecialAffixes)
         {
             if (!affixTable.ContainsKey(pair.Key.Id))
                 continue;
-            var affix = affixTable[pair.Key.Id];
-            var qualityName = affixQualityTable.ContainsKey(pair.Key.Quality)
-                ? affixQualityTable[pair.Key.Quality].name
-                : $"词条档位 {pair.Key.Quality}";
-            rules.AffixQualityNames[pair.Key.Quality] = qualityName;
-            if (allowedAffixKeys.Add(pair.Key))
-            {
-                rules.AllowedAffixes.Add(new AffixOption
-                {
-                    Id = affix.id,
-                    Quality = pair.Key.Quality,
-                    QualityName = qualityName,
-                    Name = GetAffixName(affix),
-                    ValueRanges = BuildAffixValueRanges(affix, pair.Key.Quality, pair.Value,
-                        rules.MaximumAffixLevel)
-                });
-            }
-
-            // CreateEquip 尚未构造运行时 ItemEquipData，因此可能还没有执行 AppendSpecialAffix。
-            // 专属词条是模板固定内容，直接补进默认编辑行，最终提交仍走原生 SaveAffixData.Create。
             var alreadyGenerated = false;
             foreach (var generated in rules.GeneratedAffixes)
                 if (generated.Id == pair.Key.Id && generated.Quality == pair.Key.Quality)
@@ -824,36 +767,18 @@ internal static class GameEditorService
             if (!alreadyGenerated)
                 rules.GeneratedAffixes.Add(new AffixEdit
                 {
-                    Id = affix.id,
+                    Id = pair.Key.Id,
                     Quality = pair.Key.Quality,
-                    QualityName = qualityName,
-                    Name = GetAffixName(affix),
+                    QualityName = GetAffixQualityName(affixQualityTable, pair.Key.Quality),
+                    Name = GetAffixName(affixTable[pair.Key.Id]),
                     Level = rules.MaximumAffixLevel,
                     Value = null
                 });
         }
-        // 固定词条不一定属于随机池，仍应允许用户删除后重新添加。
-        foreach (var generated in rules.GeneratedAffixes)
-        {
-            if (!allowedAffixKeys.Add((generated.Id, generated.Quality)))
-                continue;
-            rules.AllowedAffixes.Add(new AffixOption
-            {
-                Id = generated.Id,
-                Quality = generated.Quality,
-                QualityName = generated.QualityName,
-                Name = generated.Name
-            });
-        }
+        EnsureFixedAffixOptions(rules);
         EnsureUniqueGeneratedAffixes(rules, poolByKey, equipmentSpecialAffixes);
         // 范围仅用于数值选择；默认保留空值，在最终生成时使用游戏原生随机。
-        foreach (var generated in rules.GeneratedAffixes)
-            foreach (var option in rules.AllowedAffixes)
-                if (option.Id == generated.Id && option.Quality == generated.Quality)
-                {
-                    generated.ValueRanges = new List<AffixValueRange>(option.ValueRanges);
-                    break;
-                }
+        ApplyGeneratedAffixValueRanges(rules);
         rules.AllowedAffixes.Sort((a, b) => a.Id.CompareTo(b.Id));
         return rules;
     }
@@ -1136,6 +1061,11 @@ internal static class GameEditorService
         {
             UniqueId = save.uniqueId,
             Name = GetHeroName(hero),
+            // 角色列表按游戏风格显示职业头像；就业头像缺失时退回玩具头像资源。
+            IconKey = string.IsNullOrWhiteSpace(hero.jobIcon) ? hero.tHeroJobData?.toyHead ?? "" : hero.jobIcon,
+            JobName = string.IsNullOrWhiteSpace(hero.jobName) ? hero.tHeroJobData?.name ?? "" : hero.jobName,
+            AdventureIndex = save.advIndex,
+            IsAdventureBusy = hero.IsAdventureBusy(),
             Level = save.level,
             MaximumLevel = Math.Max(1, maximumLevel),
             BlessingLevel = save.blessLevel,

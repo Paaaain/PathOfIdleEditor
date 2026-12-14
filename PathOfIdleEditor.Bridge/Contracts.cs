@@ -176,6 +176,7 @@ internal sealed class EquipmentRules
     // 这些限制由当前游戏表和原生方法实时计算，桌面端不维护规则副本。
     public int MaximumAffixCount { get; set; }
     public int MaximumAffixLevel { get; set; }
+    // 已有装备的词条等级上限只约束“新选择的等级”，不会把存档里更高的既有等级判为非法。
     public List<int> AllowedForgeLevels { get; set; } = new();
     public int SocketLevelRequirement { get; set; }
     public bool CanAddSockets { get; set; }
@@ -185,6 +186,7 @@ internal sealed class EquipmentRules
     public Dictionary<int, string> AffixQualityNames { get; set; } = new();
     public List<AffixOption> AllowedAffixes { get; set; } = new();
     public List<AffixEdit> GeneratedAffixes { get; set; } = new();
+    // 以下三项只由“角色身上装备”读取规则时填写，供装备等级与锻造等级下拉框使用。
 }
 
 internal sealed class AffixOption
@@ -219,6 +221,11 @@ internal sealed class HeroEdit
 {
     public int UniqueId { get; set; }
     public string Name { get; set; } = "";
+    // 角色列表（侧边栏）显示用：职业头像、职业名、冒险编队序号和是否正在冒险。
+    public string IconKey { get; set; } = "";
+    public string JobName { get; set; } = "";
+    public int AdventureIndex { get; set; }
+    public bool IsAdventureBusy { get; set; }
     public int Level { get; set; }
     public int MaximumLevel { get; set; }
     public int BlessingLevel { get; set; }
@@ -233,6 +240,7 @@ internal sealed class HeroEdit
     public int InspiredTalentCount { get; set; }
     public List<GrowthAttributeEdit> GrowthAttributes { get; set; } = new();
     public List<TalentSlotEdit> TalentSlots { get; set; } = new();
+    // 角色身上已穿戴的装备槽位；为空表示该角色当前没有可编辑的装备。
 }
 
 internal sealed class GrowthAttributeEdit

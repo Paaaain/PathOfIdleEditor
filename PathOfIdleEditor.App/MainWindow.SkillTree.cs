@@ -46,9 +46,8 @@ public partial class MainWindow
         TalentDetails.DataContext = slot;
         TalentDetails.ScrollToTop();
         TalentDetails.Visibility = slot == null ? Visibility.Collapsed : Visibility.Visible;
-        TalentEditorPanel.Visibility = slot == null ? Visibility.Collapsed : Visibility.Visible;
-        if (slot != null)
-            TalentEditorPanel.IsExpanded = true;
+        // 「当前节点 / 更换技能」是中间的固定栏，未选中节点时显示提示文字。
+        TalentEditorHint.Visibility = slot == null ? Visibility.Visible : Visibility.Collapsed;
         TalentSelectionHint.Visibility = slot == null ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -85,7 +84,7 @@ public partial class MainWindow
         slot.Name = option.Name;
         slot.MaximumLevel = option.MaximumLevel;
         slot.Level = Math.Clamp(slot.Level, slot.MinimumLevel, slot.MaximumLevel);
-        if (HeroCombo.SelectedItem is HeroEdit hero && slot.Category == "天赋技能")
+        if (HeroList.SelectedItem is HeroEdit hero && slot.Category == "天赋技能")
             RefreshTalentSkillOptions(hero);
         SetStatus($"位置 {slot.SlotId} 已选择“{option.Name}”；点击底部应用后写入游戏。", true);
     }

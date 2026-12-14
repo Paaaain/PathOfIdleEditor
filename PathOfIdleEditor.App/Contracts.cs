@@ -289,6 +289,7 @@ public sealed class EquipmentRules
     public Dictionary<int, string> AffixQualityNames { get; set; } = new();
     public List<AffixOption> AllowedAffixes { get; set; } = new();
     public List<AffixEdit> GeneratedAffixes { get; set; } = new();
+    // 仅“角色身上装备”返回：该装备的当前等级 / 锻造等级与可选等级。
 }
 
 public sealed class EquipmentSocketEdit
@@ -322,6 +323,7 @@ public sealed class AffixEdit : INotifyPropertyChanged
     public int Quality { get; set; }
     public string QualityName { get; set; } = "";
     public string Name { get; set; } = "";
+    // 固定特殊词条在表格里直接标注，避免用户误以为可以替换。
     [JsonIgnore] public string DisplayName => AffixPresentation.CleanName(Name);
     public int Level
     {
@@ -402,10 +404,33 @@ public sealed class AffixValueRange
     public int Maximum { get; set; }
 }
 
+
 public sealed class HeroEdit
 {
+    private static readonly string[] RomanNumerals =
+        { "", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X" };
+
     public int UniqueId { get; set; }
     public string Name { get; set; } = "";
+    public string IconKey { get; set; } = "";
+    [JsonIgnore] public IconDefinition? Presentation { get; set; }
+    [JsonIgnore] public BitmapSource? Icon => Presentation?.Icon;
+    [JsonIgnore] public string IconFallback => string.IsNullOrEmpty(Name) ? "?" : Name[..1];
+    public string JobName { get; set; } = "";
+    // 冒险编队序号，游戏中以罗马数字显示在角色头像右上角。
+    public int AdventureIndex { get; set; }
+    public bool IsAdventureBusy { get; set; }
+    [JsonIgnore] public string LevelLabel => $"等级：{Level}";
+    [JsonIgnore] public string AdventureLabel =>
+        AdventureIndex > 0 && AdventureIndex < RomanNumerals.Length ? RomanNumerals[AdventureIndex] : "";
+    [JsonIgnore] public string BusyMark => IsAdventureBusy ? "✕" : "";
+    [JsonIgnore]
+    public string Tooltip =>
+        $"{Name}{(string.IsNullOrWhiteSpace(JobName) ? "" : $" · {JobName}")}\n" +
+        $"等级 {Level} / 上限 {MaximumLevel} · 品级 {Quality} · 赐福 {BlessingLevel}\n" +
+        $"角色 ID {UniqueId}{(string.IsNullOrWhiteSpace(AdventureLabel) ? "" : $" · 编队 {AdventureLabel}")}" +
+        (IsAdventureBusy ? "\n正在冒险：返回城镇后才能修改" : "") +
+        $"\n{Presentation?.IconWarning}";
     public int Level { get; set; }
     public int MaximumLevel { get; set; }
     public int BlessingLevel { get; set; }
